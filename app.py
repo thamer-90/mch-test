@@ -1022,6 +1022,10 @@ class H(BaseHTTPRequestHandler):
   if len(recent) >= 20:
    return self.fail(429,'محاولات دخول كثيرة. أعد المحاولة بعد دقيقة.')
   identifier, password = p.get('id',''), p.get('password','')
+  aliases = {'mchadmin':'pilot-admin','khalaf':'pilot-lead','hind':'pilot-his',
+             'helalh':'pilot-it'}
+  if identifier.isascii():
+   identifier = aliases.get(identifier.lower(),identifier)
   x = DB.execute('SELECT * FROM accounts WHERE lower(id)=lower(?)',(identifier,)).fetchone()
   if not x:
    x = DB.execute("SELECT * FROM accounts WHERE email<>'' AND lower(email)=lower(?)",(identifier,)).fetchone()
@@ -1248,15 +1252,20 @@ class H(BaseHTTPRequestHandler):
   return self.redirect(url)
 
 def seed_test_accounts():
- if DB.execute('SELECT 1 FROM accounts').fetchone():
-  return
  accounts = (
   ('pilot-admin','مسؤول التجربة','إدارة النظام',6,'ADMIN'),
   ('pilot-requester','مقدم البلاغ','العيادات الخارجية',0,'REQUESTER'),
   ('pilot-lead','رئيس فريق التجربة','مساعد مدير المستشفى',7,'LEAD'),
   ('pilot-it','فني الدعم التجريبي',groups[0],2,'IT'),
   ('pilot-his','فني المعلوماتية التجريبي',groups[1],3,'HIS'),
+  ('Thamer','موظف المعلوماتية التجريبي',groups[1],3,'THAMER'),
+  ('Turki','موظف المعلوماتية التجريبي',groups[1],3,'TURKI'),
  )
+ if DB.execute('SELECT 1 FROM accounts').fetchone():
+  accounts = tuple(item for item in accounts[-2:] if not DB.execute(
+   'SELECT 1 FROM accounts WHERE lower(id)=lower(?)',(item[0],)).fetchone())
+ if not accounts:
+  return
  passwords = [os.environ.get('MCH_PASSWORD_'+item[-1],'') for item in accounts]
  if len(set(passwords)) != len(accounts) or any(not re.fullmatch('[!-~]{16,128}',pw) for pw in passwords):
   raise RuntimeError('Set a unique password of at least 16 characters for every pilot account.')
