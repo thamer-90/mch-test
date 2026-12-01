@@ -1288,8 +1288,24 @@ def seed_test_accounts():
  print('Pilot account login configuration aligned',flush=True)
 
 
+def restore_thamer_login():
+ migration = 'restore-thamer-login-20261201'
+ if DB.execute('SELECT 1 FROM pilot_migrations WHERE name=?',(migration,)).fetchone():
+  return
+ account = DB.execute("SELECT id,status FROM accounts WHERE lower(id)='thamer'").fetchone()
+ password = os.environ.get('MCH_PASSWORD_THAMER','')
+ if not account or not re.fullmatch('[!-~]{16,128}',password):
+  print('Thamer pilot login recovery needs account configuration',flush=True)
+  return
+ salt = secrets.token_hex(16)
+ with DB:
+  DB.execute('UPDATE accounts SET salt=?,password=? WHERE id=?',(salt,digest(password,salt),account['id']))
+  DB.execute('INSERT INTO pilot_migrations VALUES (?)',(migration,))
+ print(f'Thamer pilot password restored; account active: {account["status"] == "نشط"}',flush=True)
+
 if __name__ == '__main__':
  seed_test_accounts()
+ restore_thamer_login()
  server = HTTPServer(('0.0.0.0',PORT),H)
  print(f'Listening on port {PORT}',flush=True)
  server.serve_forever()
