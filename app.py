@@ -400,7 +400,7 @@ class H(BaseHTTPRequestHandler):
   <form method="post"><input type="hidden" name="op" value="{'register' if register else 'login'}">
   <div class="{'form-grid' if register else 'auth-fields'}">{form}</div><button>{title}</button></form>
   
-  </section></main>{self.pilot_name_translations()}<script src="/ui.js?v=25"></script></body></html>"""
+  </section></main><script src="/ui.js?v=25"></script></body></html>"""
   self.send_bytes(out.encode(),'text/html; charset=utf-8')
 
  def do_GET(self):
