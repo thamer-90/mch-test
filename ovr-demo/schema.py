@@ -1,0 +1,67 @@
+def options(source):
+    return [item.split("|") for item in source.split(";")]
+
+DEPTS = options("طوارئ الأطفال|Pediatric Emergency;طوارئ النساء والولادة|Obstetric Emergency;غرف الولادة|Labor and Delivery;العناية المركزة لحديثي الولادة|NICU;العناية المركزة للأطفال|PICU;أجنحة التنويم|Inpatient Wards;العيادات الخارجية|Outpatient Clinics;العمليات|Operating Rooms;الصيدلية|Pharmacy;المختبر|Laboratory;الأشعة|Radiology;مكافحة العدوى|Infection Control;تقنية المعلومات|Information Technology;الصيانة|Facility Maintenance;الأمن|Security")
+DEPARTMENT_CODES = "per oer ldr nicu picu ward opd or phm lab rad ipc it fm sec".split()
+for code, ar, en in (
+    ("ped", "طب الأطفال", "Pediatrics"), ("obg", "النساء والولادة", "Obstetrics & Gynecology"),
+    ("mat", "جناح تنويم النساء والولادة", "Maternity Inpatient Ward"),
+    ("pwd", "جناح تنويم الأطفال", "Pediatric Inpatient Ward"),
+    ("nur", "التمريض", "Nursing"), ("nb", "قسم حديثي الولادة", "Newborn Nursery"),
+    ("anes", "التخدير والإفاقة", "Anesthesia & Recovery"),
+    ("ps", "جراحة الأطفال", "Pediatric Surgery"), ("blood", "بنك الدم", "Blood Bank"),
+    ("rt", "العلاج التنفسي", "Respiratory Therapy"), ("rehab", "التأهيل والعلاج الطبيعي", "Rehabilitation & Physiotherapy"),
+    ("nut", "التغذية العلاجية", "Clinical Nutrition"), ("sw", "الخدمة الاجتماعية", "Social Work"),
+    ("cssd", "التعقيم المركزي", "Central Sterile Services"), ("bio", "الهندسة الطبية", "Biomedical Engineering"),
+    ("his", "المعلوماتية الصحية والأنظمة", "Health Informatics & Systems"),
+    ("mr", "السجلات الطبية", "Medical Records"), ("adm", "القبول والتنويم", "Admissions"),
+    ("exp", "تجربة المريض", "Patient Experience"), ("qual", "الجودة وسلامة المرضى", "Quality & Patient Safety"),
+    ("occ", "الصحة المهنية", "Occupational Health"), ("sup", "الإمداد والتموين", "Supply Chain"),
+    ("food", "خدمات الإعاشة", "Food Services"), ("hk", "النظافة", "Housekeeping"),
+    ("lau", "المغسلة", "Laundry"), ("safe", "السلامة وإدارة الطوارئ", "Safety & Emergency Management"),
+    ("hr", "الموارد البشرية", "Human Resources"), ("fin", "الشؤون المالية", "Finance"),
+    ("admin", "إدارة المستشفى", "Hospital Administration"), ("edu", "التدريب والتعليم", "Training & Education"),
+    ("trans", "النقل", "Transport"), ("bed", "إدارة الأسرّة", "Bed Management"),
+    ("lact", "دعم الرضاعة الطبيعية", "Lactation Support"),
+):
+    DEPARTMENT_CODES.append(code)
+    DEPTS.append([ar, en])
+
+CATEGORIES = options("مكافحة العدوى|Infection Control;الصحة المهنية|Occupational Health;النظافة|Housekeeping;العلاج الوريدي|Intravenous;إصابات الضغط|Pressure Injury;سلامة الجلد|Skin Integrity;الأدوية|Medication;التواصل|Communication;السقوط|Falls;العلاج الإشعاعي|Radiation Treatment;المخاض والولادة|Labor and Delivery;الإمداد|Supply Chain;المغسلة|Laundry;الأحداث الجسيمة|Sentinel Events;الأمن|Security;السلوك|Behavior;الموظفون|Staff Issues;إدارة رعاية المريض|Patient Care Management;المختبر|Laboratory;الإجراءات|Procedural;الأجهزة الطبية|Medical Equipment;صيانة المرافق|Facility Maintenance;البيئة والسلامة|Environment and Safety;الإقامة|Accommodation;تقنية المعلومات|Information Technology;التصوير الطبي والتشخيص|Medical Imaging and Diagnostics;خدمات الطعام|Food Service;التغذية السريرية|Clinical Nutrition;الهوية والتوثيق والموافقة|ID / Documentation / Consent")
+TYPES = options("حادثة|Incident;حدث جسيم|Sentinel Event;حدث واجب الإبلاغ|Reportable Event;حادثة وشيكة|Near Miss;ظرف غير آمن|Unsafe Condition")
+FACTORS = options("عوامل المريض|Patient;المهام والتقنية|Task and Technology;الفرد والموظف|Individual Staff;الفريق|Team;بيئة العمل|Work Environment;الإدارة والتنظيم|Organization and Management;السياق المؤسسي|Institutional Context")
+YN = options("نعم|Yes;لا|No")
+YNA = YN + [["لا ينطبق","N/A"]]
+IMPACT = options("ضئيل|Negligible;طفيف|Minor;متوسط|Moderate;جسيم|Major;كارثي|Catastrophic")
+LIKELIHOOD = options("نادر|Rare;غير محتمل|Unlikely;ممكن|Possible;محتمل|Likely;شبه مؤكد|Almost Certain")
+AUDIENCE = options("الأطفال|Pediatrics;حديثو الولادة|Neonates")
+
+def field(key, ar, en, kind="text", choices=None, required=True):
+    return dict(key=key, label=[ar,en], kind=kind, choices=choices, required=required)
+
+def section(ar, en, *fields):
+    return dict(label=[ar,en], fields=fields)
+
+def sign():
+    return [field("name","الاسم","Name"),field("title","المسمى الوظيفي","Professional title"),field("badge","الرقم الوظيفي","Badge number","digits"),field("signature","التوقيع الكتابي","Typed signature"),field("date","التاريخ","Date","date")]
+
+def feedback(ar,en):
+    return section(ar,en,field("shared","تمت مشاركة الرد","Feedback shared","select",YN),field("satisfied","الرد مرضٍ","Feedback satisfactory","select",YN),field("comments","الملاحظات","Comments","area",required=False),*sign())
+
+SECTIONS = {
+ 1: section("وقت الحدث وموقعه","Event time and location",field("date","تاريخ ووقت الحدث","Event date and time","datetime-local"),field("discovery","وقت اكتشاف الحدث","Discovery date and time","datetime-local"),field("location","موقع الحدث","Event location"),field("reporting","القسم المُبلّغ","Reporting department","select",DEPTS),field("responding","القسم المعني بالرد","Responding department","select",DEPTS),field("involved","الأقسام الأخرى المعنية","Other involved departments","multi",DEPTS,False)),
+ 2: section("بيانات المريض","Patient information",field("name","اسم المريض","Patient name",required=False),field("mrn","رقم الملف الطبي","Medical record number","digits",required=False),field("dob","تاريخ الميلاد","Date of birth","date",required=False),field("gender","الجنس","Gender","select",options("ذكر|Male;أنثى|Female"),False),field("setting","الصفة","Person type","select",options("منوّم|Inpatient;مراجع|Outpatient;موظف|Employee;زائر|Visitor;أخرى|Other"),False)),
+ 3: section("نوع البلاغ","Report type",field("type","نوع الحدث","Event type","select",TYPES)),
+ 4: section("الوصف الموضوعي للحدث","Factual description",field("description","وصف ما حدث","What happened","area"),field("additional","معلومات إضافية","Additional information","area",required=False)),
+ 5: section("معلومات المُبلّغ","Reporter details",field("anonymous","إبلاغ دون كشف الهوية","Report anonymously","check",required=False),field("name","اسم المُبلّغ","Reporter name"),field("mobile","رقم الجوال","Mobile","digits",required=False),field("email","البريد الإلكتروني","Email","email",required=False),field("title","المسمى الوظيفي","Professional title",required=False)),
+ 6: section("العلاج المُقدّم","Treatment given",field("treatment","العلاج أو الإجراء الفوري إن وجد","Treatment or immediate action if any","area",required=False)),
+ 7: section("الإصابة والضرر","Injury and harm",field("injury","هل حدثت إصابة؟","Did injury occur?","select",YN),field("injury_types","نوع الإصابة","Injury type","multi",options("جسدية|Physical;نفسية|Psychological"),False),field("harm","مستوى الضرر","Level of harm","select",IMPACT,False),field("medication","متعلق بالأدوية","Medication-related","check",required=False),field("med_code","تصنيف الخطأ الدوائي","Medication error category","select",[[x,x] for x in "ABCDEFGHI"])),
+ 8: section("إشعارات المسؤول المباشر","Notifications by person in charge",*[field(k,a,e,"select",YNA) for k,a,e in [("external","إبلاغ الأقسام أو الجهات","Departments or external bodies informed"),("kin","إبلاغ الأقارب","Next of kin informed"),("patient","إبلاغ المريض","Patient informed"),("assessment","مراجعة تقييم المخاطر","Risk assessment undertaken or reviewed")]],*sign()),
+ 9: section("العوامل المساهمة","Contributing factors",field("factors","اختر ثلاثة على الأكثر","Choose up to three","multi",FACTORS,False)),
+ 10: section("تصنيف الحدث","Event category",field("category","التصنيفات","Categories","multi",CATEGORIES),field("audience","الفئة السريرية","Clinical group","multi",AUDIENCE,False),field("brief","ملخص للقسم المجيب دون معرّفات شخصية","De-identified brief for responding department","area"),field("med_code","تصنيف الخطأ الدوائي المعتمد","Approved medication error category","select",[[x,x] for x in "ABCDEFGHI"])),
+ 11: section("وحدة إدارة المخاطر","Risk Management Unit",field("register","أضيف إلى سجل المخاطر","Added to risk register","select",YN),field("notes","مراجعة تقييم المخاطر أو ملاحظات الإغلاق","Risk review or closure notes","area",required=False)),
+ 12: section("مصفوفة المخاطر","Risk matrix",field("impact","الأثر","Impact","select",IMPACT),field("likelihood","الاحتمالية","Likelihood","select",LIKELIHOOD)),
+ 13: section("خطة منع التكرار","Recurrence prevention plan",field("immediate","الإجراءات الفورية","Immediate actions","area"),field("planned","المتابعة المخططة","Planned follow-up","area"),*sign()),
+ 14: feedback("مراجعة الرد من المُبلّغ","Reporter feedback"),
+ 15: feedback("مراجعة الرد من المدير المباشر","Direct manager feedback"),
+}
