@@ -46,6 +46,7 @@ new_org = not DB.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND nam
 DB.executescript("""
 CREATE TABLE IF NOT EXISTS divisions(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS departments(name TEXT PRIMARY KEY, division INTEGER NOT NULL REFERENCES divisions(id));
+CREATE TABLE IF NOT EXISTS archived_pilot_tickets(ticket INTEGER PRIMARY KEY REFERENCES tickets(id), archived_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attachments(ticket INTEGER PRIMARY KEY REFERENCES tickets(id), filename TEXT NOT NULL, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY, recipient TEXT NOT NULL, ticket INTEGER, message TEXT NOT NULL, stamp TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS closure_permissions(
@@ -219,12 +220,13 @@ def staff_departments(user):
  return (user['dept'],)
 
 def visibility(user):
+ live = 'id NOT IN (SELECT ticket FROM archived_pilot_tickets)'
  if user['role'] == 6:
-  return '1', ()
+  return live, ()
  department_access = permitted(user,'approve')
  team_access = user['role'] in (2,3,4,5) or any(
   permitted(user,key) for key in ('assign','receive','resolve','close'))
- return """(owner=? OR beneficiary_id=?
+ return live + """ AND (owner=? OR beneficiary_id=?
   OR (? AND (dept=? OR (? AND status=?)))
   OR ((grp=? OR ?) AND status NOT IN ('بانتظار الاعتماد','مرفوض')))""", (
    user['id'],user['id'],department_access,user['dept'],user['role'] == 7,STATUS_PENDING,team_scope(user) if team_access else -1,user['role'] == 7)
@@ -450,7 +452,8 @@ class H(BaseHTTPRequestHandler):
    with DB:
     event(u,f'تصدير الطلبات · {len(ts)} سجل')
    return self.send_bytes(stream.getvalue().encode('utf-8-sig'),'text/csv; charset=utf-8',filename='mch-tickets.csv')
-  unread = DB.execute('SELECT count(*) FROM notices WHERE recipient=? AND seen=0',(u['id'],)).fetchone()[0]
+  unread = DB.execute('SELECT count(*) FROM notices WHERE recipient=? AND seen=0 AND '
+                      '(ticket IS NULL OR ticket NOT IN (SELECT ticket FROM archived_pilot_tickets))',(u['id'],)).fetchone()[0]
   queue = action_queue(ts,u) if page in ('home','queue') else []
   links = [('home','الرئيسية'),('queue','بانتظار إجرائي'),('list','الطلبات'),('new','طلب جديد'),('report','التقارير'),
            ('notices',f'الإشعارات ({unread})' if unread else 'الإشعارات'),
@@ -470,6 +473,8 @@ class H(BaseHTTPRequestHandler):
   c = ''
   if page == 'queue':
    c = self.queue_page(queue)
+   if q.get('action_saved') == ['1']:
+    c = '<p role="status" class="success">تم حفظ إجراء البلاغ</p>' + c
   elif page == 'roles':
    c = self.roles_page(q.get('role',['0'])[0],q.get('saved') == ['1'])
   elif page == 'profile':
@@ -535,7 +540,7 @@ class H(BaseHTTPRequestHandler):
   elif page == 'detail':
    t = ticket_for(self.ticket_id(q.get('id',[''])[0]),u)
    if not t:
-    return self.send_error(404)
+    return self.fail(404,'البلاغ غير متاح لهذا الحساب. ارجع إلى قائمة الطلبات.')
    c = self.detail_page(t,u,q.get('error',[''])[0],q.get('submitted') == ['1'])
   else:
    counts=[len(ts),sum(t['status']=='بانتظار الاعتماد' for t in ts),sum(t['status'] in ('معتمد','تم الاستلام','قيد المعالجة','تم الإسناد','بانتظار الإغلاق') for t in ts),sum(t['status']=='مغلق' for t in ts)]
@@ -1267,6 +1272,8 @@ class H(BaseHTTPRequestHandler):
   with DB:
    DB.execute('UPDATE tickets SET status=?,assigned=?,code=? WHERE id=?',(state,assigned,code,i))
    event(u,op+detail,i,ticket_recipients(ticket,state,assigned))
+  if not ticket_for(i,u):
+   return self.redirect('/?p=queue&action_saved=1')
   return self.redirect(url)
 
 def seed_test_accounts():
@@ -1356,8 +1363,18 @@ def sync_pilot_display_names_and_queue():
   DB.execute('INSERT INTO pilot_migrations VALUES (?)',(migration,))
  print('Pilot display names and existing lead queue synchronized',flush=True)
 
+def archive_current_pilot_tickets():
+ migration = 'archive-pilot-requests-before-demo-20261201'
+ if DB.execute('SELECT 1 FROM pilot_migrations WHERE name=?',(migration,)).fetchone():
+  return
+ with DB:
+  cursor = DB.execute('INSERT OR IGNORE INTO archived_pilot_tickets SELECT id,? FROM tickets',(stamp(),))
+  DB.execute('INSERT INTO pilot_migrations VALUES (?)',(migration,))
+ print(f'Archived {cursor.rowcount} existing pilot tickets for the demo',flush=True)
+
 if __name__ == '__main__':
  seed_test_accounts()
+ archive_current_pilot_tickets()
  sync_pilot_display_names_and_queue()
  restore_thamer_login()
  restore_remaining_pilot_logins()
