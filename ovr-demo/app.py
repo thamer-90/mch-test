@@ -1,0 +1,436 @@
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from schema import DEPARTMENT_CODES, SECTIONS
+
+ROOT = Path(__file__).resolve().parent
+DB = Path(os.environ.get("OVR_DB", ROOT / "ovr-demo.sqlite3"))
+LOCAL = timezone(timedelta(hours=3))
+ROLES = {"risk": None}
+USERNAMES = {"risk": "risk"}
+ACCOUNT_NAMES = {"risk": ["فهد", "Fahad"]}
+DEPARTMENT_NAMES = {
+    "per": (('سارة', 'Sarah'), ('أحمد', 'Ahmed')),
+    "oer": (('أمل', 'Amal'), ('خالد', 'Khalid')),
+    "ldr": (('هدى', 'Huda'), ('عبدالله', 'Abdullah')),
+    "nicu": (('مريم', 'Maryam'), ('فيصل', 'Faisal')),
+    "picu": (('لينا', 'Lina'), ('سلطان', 'Sultan')),
+    "ward": (('عبير', 'Abeer'), ('سعد', 'Saad')),
+    "opd": (('رنا', 'Rana'), ('ناصر', 'Nasser')),
+    "or": (('دانة', 'Dana'), ('عمر', 'Omar')),
+    "phm": (('نوره', 'Noura'), ('محمد', 'Mohammed')),
+    "lab": (('جواهر', 'Jawaher'), ('إبراهيم', 'Ibrahim')),
+    "rad": (('هيا', 'Haya'), ('عبدالعزيز', 'Abdulaziz')),
+    "ipc": (('منيرة', 'Munirah'), ('يوسف', 'Yousef')),
+    "it": (('عهود', 'Ohoud'), ('صالح', 'Saleh')),
+    "fm": (('وفاء', 'Wafa'), ('طارق', 'Tariq')),
+    "sec": (('أروى', 'Arwa'), ('عبدالمجيد', 'Abdulmajeed')),
+    "ped": (('مها', 'Maha'), ('ماجد', 'Majed')),
+    "obg": (('دلال', 'Dalal'), ('أنس', 'Anas')),
+    "mat": (('نجلاء', 'Najla'), ('زياد', 'Ziyad')),
+    "pwd": (('حصة', 'Hessa'), ('عبدالرحمن', 'Abdulrahman')),
+    "nur": (('أماني', 'Amani'), ('راشد', 'Rashid')),
+    "nb": (('خلود', 'Kholoud'), ('مشعل', 'Mishal')),
+    "anes": (('أثير', 'Atheer'), ('تركي', 'Turki')),
+    "ps": (('لجين', 'Lujain'), ('بدر', 'Badr')),
+    "blood": (('لمياء', 'Lamia'), ('منصور', 'Mansour')),
+    "rt": (('العنود', 'Alanoud'), ('عادل', 'Adel')),
+    "rehab": (('موضي', 'Modhi'), ('وليد', 'Waleed')),
+    "nut": (('شوق', 'Shouq'), ('سلمان', 'Salman')),
+    "sw": (('تهاني', 'Tahani'), ('نايف', 'Nayef')),
+    "cssd": (('البندري', 'Albandari'), ('ياسر', 'Yasser')),
+    "bio": (('أفنان', 'Afnan'), ('سامي', 'Sami')),
+    "his": (('بشاير', 'Bashayer'), ('هشام', 'Hisham')),
+    "mr": (('أريج', 'Areej'), ('حمود', 'Hamoud')),
+    "adm": (('لطيفة', 'Latifah'), ('عمار', 'Ammar')),
+    "exp": (('مزنة', 'Muznah'), ('حمد', 'Hamad')),
+    "qual": (('بدور', 'Bodour'), ('مساعد', 'Musaed')),
+    "occ": (('سمر', 'Samar'), ('حاتم', 'Hatem')),
+    "sup": (('أسماء', 'Asma'), ('معاذ', 'Muadh')),
+    "food": (('إيمان', 'Iman'), ('باسل', 'Basel')),
+    "hk": (('هند', 'Hind'), ('راكان', 'Rakan')),
+    "lau": (('نوف', 'Nouf'), ('مرزوق', 'Marzouq')),
+    "safe": (('سمية', 'Sumayyah'), ('هاني', 'Hani')),
+    "hr": (('رقية', 'Ruqayyah'), ('إسماعيل', 'Ismail')),
+    "fin": (('حنان', 'Hanan'), ('عقيل', 'Aqeel')),
+    "admin": (('نجود', 'Najoud'), ('بندر', 'Bandar')),
+    "edu": (('بيان', 'Bayan'), ('رياض', 'Riyadh')),
+    "trans": (('تسنيم', 'Tasneem'), ('عاصم', 'Asim')),
+    "bed": (('مزون', 'Mazoun'), ('سليمان', 'Sulaiman')),
+    "lact": (('غادة', 'Ghadah'), ('غازي', 'Ghazi')),
+}
+for index, code in enumerate(DEPARTMENT_CODES):
+    employee = "reporter" if index == 0 else f"reporter-{index}"
+    head = {0: "manager", 3: "manager-nicu"}.get(index, f"manager-{index}")
+    ROLES.update({employee: index, head: index})
+    USERNAMES.update({f"{code}-emp": employee, f"{code}-head": head})
+    ACCOUNT_NAMES[employee], ACCOUNT_NAMES[head] = DEPARTMENT_NAMES[code]
+# Retain the additional reporter for reports created in earlier versions.
+ROLES["reporter-alt"] = 0
+USERNAMES["per-emp2"] = "reporter-alt"
+ACCOUNT_NAMES["reporter-alt"] = ["ريم", "Reem"]
+
+ACTIONS = {
+    "assess": ("assessment", "manager", (7, 8, 9, 12), "review"),
+    "review": ("review", "risk", (10, 11), "response"),
+    "respond": ("response", "responding", (13,), "release"),
+    "release": ("release", "risk", (), "feedback"),
+    "reporter-feedback": ("feedback", "owner", (14,), "feedback"),
+    "manager-feedback": ("feedback", "manager", (15,), "feedback"),
+    "close": ("feedback", "risk", (11,), "closed"),
+}
+CURRENT_ACTIONS = {
+    "route": ("intake", "risk", (), "assessment"),
+    "assess": ("assessment", "manager", (7, 8, 9), "review"),
+    "review": ("review", "risk", (10, 11, 12), "response"),
+    "respond": ("response", "responding", (13,), "closed"),
+}
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
+          "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+          "/ui.css": ("ui.css", "text/css; charset=utf-8"),
+          "/logo.png": ("logo.png", "image/png")}
+
+
+class Invalid(ValueError):
+    pass
+
+
+def now():
+    return datetime.now(LOCAL)
+
+
+def connect():
+    db = sqlite3.connect(DB, timeout=10)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def init():
+    with closing(connect()) as db, db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS reports (
+                id TEXT PRIMARY KEY, owner TEXT, token TEXT, sections TEXT NOT NULL,
+                stage TEXT NOT NULL, timeline TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS demo_accounts (
+                username TEXT PRIMARY KEY, account TEXT UNIQUE NOT NULL,
+                display_name TEXT NOT NULL, department INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY, account TEXT NOT NULL, expires TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS audit (
+                id INTEGER PRIMARY KEY, report TEXT, action TEXT, actor TEXT, at TEXT
+            );
+        """)
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def validate(number, payload, sections):
+    raw = payload.get(str(number), {})
+    if not isinstance(raw, dict):
+        raise Invalid("invalid")
+    if number == 2 and sections["3"]["type"] not in (0, 1):
+        return {}
+    result = {}
+    for field in SECTIONS[number]["fields"]:
+        key, kind, options = field["key"], field["kind"], field["choices"]
+        if number == 5 and key != "anonymous" and raw.get("anonymous") is True:
+            continue
+        if number == 14 and sections["5"]["anonymous"] and key in ("name","title","badge","signature"):
+            continue
+        if number == 7 and key in ("injury_types", "harm") and raw.get("injury") != 0:
+            continue
+        if key == "med_code" and not (
+            raw.get("medication") is True if number == 7 else 6 in result.get("category", [])
+        ):
+            continue
+        value = raw.get(key)
+        if kind == "check":
+            result[key] = value is True
+        elif value in (None, "", []):
+            if field["required"]:
+                raise Invalid("required")
+        elif kind in ("select", "multi"):
+            values = value if kind == "multi" else [value]
+            if not isinstance(values, list) or any(type(x) is not int or not 0 <= x < len(options) for x in values):
+                raise Invalid("invalid")
+            if number == 9 and len(values) > 3:
+                raise Invalid("factors")
+            result[key] = list(dict.fromkeys(values)) if kind == "multi" else value
+        else:
+            if not isinstance(value, str) or not value.strip() or len(value) > (6000 if kind == "area" else 240):
+                raise Invalid("invalid")
+            if kind == "digits" and not re.fullmatch(r"[0-9]{1,32}", value):
+                raise Invalid("digits")
+            if kind in ("date", "datetime-local"):
+                pattern = r"\d{4}-\d{2}-\d{2}" + (r"T\d{2}:\d{2}" if kind != "date" else "")
+                if not re.fullmatch(pattern, value):
+                    raise Invalid("invalid")
+                parsed = datetime.fromisoformat(value)
+                if kind == "date" and parsed.date() > now().date():
+                    raise Invalid("dates")
+            result[key] = value.strip()
+    if number in (14, 15) and result["satisfied"] == 1 and not result.get("comments"):
+        raise Invalid("required")
+    return result
+
+
+def score(sections):
+    matrix = sections.get("12")
+    if not matrix:
+        return None
+    return (matrix["impact"] + 1) * (matrix["likelihood"] + 1)
+
+
+def deadlines(s, timeline):
+    discovered = datetime.fromisoformat(s["1"]["discovery"]).replace(tzinfo=LOCAL)
+    result = {"receipt": discovered + timedelta(hours=24)}
+    if "review" in timeline and (score(s) or 99) <= 6:
+        result["response"] = datetime.fromisoformat(timeline["review"]) + timedelta(days=10)
+    if "respond" in timeline and timeline.get("workflow") != 2:
+        due = datetime.fromisoformat(timeline["respond"])
+        for _ in range(2):
+            due += timedelta(days=1)
+            while due.weekday() in (4, 5):
+                due += timedelta(days=1)
+        result["feedback"] = due
+    out = {}
+    for key, due in result.items():
+        action = {"receipt":"receive", "response":"respond", "feedback":"release"}[key]
+        if action in timeline:
+            state = "met" if datetime.fromisoformat(timeline[action]) <= due else "late"
+        else:
+            state = "overdue" if now() > due else "pending"
+        out[key] = {"due":due.isoformat(), "state":state}
+    return out
+
+
+def access(row, s, account, token, timeline):
+    role = (account or "").split("-")[0]
+    if row["token"] and token and secrets.compare_digest(row["token"], digest(token)):
+        return "owner"
+    if account and row["owner"] == account:
+        return "owner"
+    if role == "risk":
+        return role
+    if role == "manager" and ROLES[account] == s["1"]["reporting"] and row["stage"] != "intake":
+        return role
+    if role == "manager" and ROLES[account] == s["1"]["responding"] and row["stage"] in ("response","release","feedback","closed"):
+        return "responding"
+    return None
+
+
+def actions_for(row, s, role, timeline):
+    if timeline.get("workflow") == 2:
+        return [action for action, (stage, actor, _, _) in CURRENT_ACTIONS.items()
+                if stage == row["stage"] and (actor == role or
+                    (action == "respond" and role == "manager" and
+                     s["1"]["responding"] == s["1"]["reporting"]))]
+    allowed = [action for action, (stage, actor, fields, _) in ACTIONS.items()
+               if stage == row["stage"] and (actor == role or (action == "respond" and role == "manager"
+                    and s["1"]["responding"] == s["1"]["reporting"]))
+               and (action not in ("reporter-feedback", "manager-feedback") or s.get(str(fields[0]), {}).get("shared") != 0)
+               and (action != "close" or all(s.get(k, {}).get("shared") == 0 for k in ("14","15")))
+               and (action != "review" or "receive" in timeline)]
+    if role == "risk" and "receive" not in timeline and row["stage"] != "closed":
+        allowed.insert(0, "receive")
+    return allowed
+
+
+def view(row, s, role, timeline):
+    permitted = {
+        "risk": range(1,16),
+        "manager": (*range(1,14),15),
+        "responding": (1,3,10,13),
+        "owner": (*range(1,7),14,*( (13,) if "release" in timeline or (timeline.get("workflow") == 2 and row["stage"] == "closed") else () )),
+    }[role]
+    visible = {str(n): s[str(n)] for n in permitted if str(n) in s}
+    if role == "owner" and "13" in visible:
+        visible["13"] = {k:v for k,v in visible["13"].items() if k in ("immediate","planned")}
+    return dict(id=row["id"], stage=row["stage"], sections=visible,
+                created=timeline["create"], workflow=timeline.get("workflow",1), role=role, actions=actions_for(row,s,role,timeline),
+                score=score(s) if role in ("risk","manager") else None,
+                deadlines=deadlines(s,timeline) if role in ("risk","manager") else {})
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        return
+
+    def send(self, data, code=200, content="application/json; charset=utf-8", cookie=None):
+        if not isinstance(data, bytes):
+            data = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", content)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path in STATIC:
+            file, content = STATIC[self.path]
+            return self.send((ROOT / file).read_bytes(), content=content)
+        if self.path == "/api/schema":
+            return self.send(dict(sections=SECTIONS, roles=ROLES, usernames=USERNAMES, names=ACCOUNT_NAMES))
+        self.dispatch({})
+
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length < 100000 or self.headers.get_content_type() != "application/json":
+                raise Invalid("invalid")
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                raise Invalid("invalid")
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise Invalid("invalid")
+        except ValueError:
+            return self.send({"error":"invalid"}, 400)
+        self.dispatch(payload)
+
+    def dispatch(self, payload):
+        try:
+            with closing(connect()) as db, db:
+                if self.command == "POST":
+                    db.execute("BEGIN IMMEDIATE")
+                session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
+                session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>?", (digest(session_id[1]),now().isoformat())).fetchone() if session_id else None
+                account = session["account"] if session else None
+                if self.command == "POST" and self.path in ("/api/login","/api/logout","/api/register"):
+                    account = None
+                    if self.path != "/api/logout":
+                        username, password = payload.get("username"), payload.get("password")
+                        if not isinstance(username, str) or len(username) > 24 or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?", username):
+                            raise Invalid("credentials")
+                        username = username.lower()
+                        if password != "12345678":
+                            raise Invalid("credentials")
+                        saved = db.execute("SELECT account FROM demo_accounts WHERE username=?", (username,)).fetchone()
+                        account = USERNAMES.get(username) or (saved["account"] if saved else None)
+                        if self.path == "/api/register":
+                            if account:
+                                raise Invalid("username_taken")
+                            name, department = payload.get("name"), payload.get("department")
+                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or not 0 <= department < len(DEPARTMENT_CODES):
+                                raise Invalid("invalid")
+                            account = "reporter-demo_" + secrets.token_hex(12)
+                            db.execute("INSERT INTO demo_accounts VALUES (?,?,?,?)", (username,account,name.strip(),department))
+                        if not account:
+                            raise Invalid("credentials")
+                    if session:
+                        db.execute("DELETE FROM sessions WHERE id=?", (digest(session_id[1]),))
+                    value = secrets.token_hex(32) if account else ""
+                    if account:
+                        db.execute("INSERT INTO sessions VALUES (?,?,?)", (digest(value),account,(now()+timedelta(hours=8)).isoformat()))
+                    db.commit()
+                    secure = "; Secure" if os.environ.get("OVR_PUBLIC") == "1" else ""
+                    return self.send({"account":account}, cookie=f"ovr3={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={28800 if account else 0}{secure}")
+                result = self.handle_api(db, payload, account)
+                db.commit()
+                self.send(result)
+        except Invalid as exc:
+            self.send({"error":str(exc)}, 400)
+        except (ValueError, TypeError):
+            self.send({"error":"invalid"}, 400)
+        except PermissionError:
+            self.send({"error":"denied"}, 403)
+        except LookupError:
+            self.send({"error":"missing"}, 404)
+
+    def handle_api(self, db, payload, account):
+        registered = db.execute("SELECT * FROM demo_accounts WHERE account=?", (account,)).fetchone() if account and account not in ROLES else None
+        department = registered["department"] if registered else ROLES.get(account)
+        profile = None
+        if account:
+            username = registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account)
+            names = [registered["display_name"]]*2 if registered else ACCOUNT_NAMES[account]
+            profile = dict(username=username, names=names, department=department)
+        if self.command == "GET" and self.path == "/api/state":
+            rows = db.execute("SELECT * FROM reports ORDER BY rowid DESC").fetchall() if account else []
+            reports = []
+            for row in rows:
+                s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
+                role = access(row,s,account,None,timeline)
+                if role:
+                    reports.append(view(row,s,role,timeline))
+            stats = None
+            if account == "risk":
+                stats = dict(depts=Counter(r["sections"]["1"]["reporting"] for r in reports),
+                             categories=Counter(c for r in reports for c in r["sections"].get("10",{}).get("category",[])))
+            return dict(account=account,profile=profile,reports=reports,stats=stats)
+        if self.command != "POST":
+            raise LookupError()
+        at = now().isoformat()
+        if self.path == "/api/create":
+            s = {}
+            for n in (1,3,2,4,5,6):
+                s[str(n)] = validate(n,payload,s)
+            anonymous = s["5"]["anonymous"]
+            if not anonymous and (not account or account.split("-")[0] != "reporter" or s["1"]["reporting"] != department):
+                raise PermissionError()
+            first = s["1"]
+            if first["discovery"] < first["date"] or datetime.fromisoformat(first["discovery"]).replace(tzinfo=LOCAL) > now():
+                raise Invalid("dates")
+            identifier = "OVR-" + secrets.token_hex(6).upper()
+            token = secrets.token_urlsafe(32) if anonymous else None
+            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,None if anonymous else account,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
+            db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
+            return dict(id=identifier,token=token)
+        if self.path not in ("/api/report","/api/action"):
+            raise LookupError()
+        identifier, token = payload.get("id"), payload.get("token")
+        if not isinstance(identifier,str) or (token is not None and not isinstance(token,str)):
+            raise Invalid("invalid")
+        row = db.execute("SELECT * FROM reports WHERE id=?", (identifier,)).fetchone()
+        if not row:
+            raise LookupError()
+        s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
+        role = access(row,s,account,token,timeline)
+        if not role:
+            raise LookupError()
+        if self.path == "/api/report":
+            return view(row,s,role,timeline)
+        action = payload.get("action")
+        if action not in actions_for(row,s,role,timeline):
+            raise PermissionError()
+        stage = row["stage"]
+        if action != "receive":
+            transitions = CURRENT_ACTIONS if timeline.get("workflow") == 2 else ACTIONS
+            _, _, fields, stage = transitions[action]
+            for n in fields:
+                section = validate(n,payload,s)
+                if action == "close" and (any(s[k]["satisfied"] == 1 for k in ("14","15"))) and not section.get("notes"):
+                    raise Invalid("required")
+                s[str(n)] = section
+        if action == "route":
+            timeline["receive"] = at
+        timeline[action] = at
+        db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
+        db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))
+        return dict(ok=True)
+
+
+if __name__ == "__main__":
+    init()
+    port = int(os.environ.get("PORT", os.environ.get("OVR_PORT", "8765")))
+    print(f"OVR demo: http://127.0.0.1:{port}", flush=True)
+    ThreadingHTTPServer((os.environ.get("OVR_HOST","127.0.0.1"),port),Handler).serve_forever()
