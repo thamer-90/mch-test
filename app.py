@@ -225,9 +225,9 @@ def visibility(user):
  team_access = user['role'] in (2,3,4,5) or any(
   permitted(user,key) for key in ('assign','receive','resolve','close'))
  return """(owner=? OR beneficiary_id=?
-  OR (? AND dept=?)
+  OR (? AND (dept=? OR (? AND status=?)))
   OR ((grp=? OR ?) AND status NOT IN ('بانتظار الاعتماد','مرفوض')))""", (
-   user['id'],user['id'],department_access,user['dept'],team_scope(user) if team_access else -1,user['role'] == 7)
+   user['id'],user['id'],department_access,user['dept'],user['role'] == 7,STATUS_PENDING,team_scope(user) if team_access else -1,user['role'] == 7)
 
 def ticket_for(ticket_id, user):
  where, args = visibility(user)
@@ -265,7 +265,7 @@ def actions(ticket, user):
  same_team = in_team(user,group)
  result = []
  if status == STATUS_PENDING and permitted(user,'approve') and (
-     admin or (ticket['dept'] == user['dept'] and ticket['owner'] != employee)):
+     admin or ((user['role'] == 7 or ticket['dept'] == user['dept']) and ticket['owner'] != employee)):
   result += ['اعتماد','رفض']
  if (status in ('معتمد','تم الإسناد','تم الاستلام','قيد المعالجة')
      and permitted(user,'assign') and (admin or same_team)):
@@ -306,7 +306,7 @@ def action_queue(tickets, user):
 def ticket_recipients(ticket, state, assigned):
  people = [ticket['owner'], ticket['beneficiary_id'], assigned, ticket['assigned']]
  if state == STATUS_PENDING:
-  candidates = DB.execute("SELECT id,dept,role FROM accounts WHERE status='نشط' AND (role=6 OR dept=?)",
+  candidates = DB.execute("SELECT id,dept,role FROM accounts WHERE status='نشط' AND (role IN (6,7) OR dept=?)",
                           (ticket['dept'],))
  else:
   group = ticket['grp']
@@ -316,7 +316,7 @@ def ticket_recipients(ticket, state, assigned):
                           f"(role IN (?,?,7) OR dept IN ({placeholders}))",(group+2,group+4,*departments))
  for user in candidates:
   if state == STATUS_PENDING:
-   relevant = (user['role'] == 6 or user['dept'] == ticket['dept']) and permitted(user,'approve')
+   relevant = (user['role'] in (6,7) or user['dept'] == ticket['dept']) and permitted(user,'approve')
   else:
    relevant = in_team(user,ticket['grp']) and (
     permitted(user,'assign') or (state == 'معتمد' and permitted(user,'receive')))
@@ -369,14 +369,23 @@ class H(BaseHTTPRequestHandler):
   self.send_header('Cache-Control','no-store')
   if cookie:self.send_header('Set-Cookie',cookie)
   self.end_headers()
+ def pilot_name_translations(self):
+  names = json.loads(os.environ.get('MCH_PILOT_DISPLAY_NAMES','{}'))
+  labels = {}
+  for arabic,english in names.values():
+   labels[arabic] = english
+   labels[arabic.split()[0]] = english.split()[0]
+  data = json.dumps(labels).replace('<',chr(92)+'u003c')
+  return f'<script type="application/json" id="pilot-name-translations">{data}</script>'
+
  def language_links(self):
   params = [(key,value) for key,values in parse_qs(urlparse(self.path).query).items()
             if key != 'lang' for value in values]
-  links = []
-  for language,label in (('ar','العربية'),('en','English')):
-   href = '/?' + urlencode(params + [('lang',language)])
-   links.append(f'<a class="language-toggle quiet" lang="{language}" href="{e(href)}">{label}</a>')
-  return '<nav class="language-links" aria-label="Language">' + ''.join(links) + '</nav>'
+  current = parse_qs(urlparse(self.path).query).get('lang',['ar'])[0]
+  language,label = ('ar','العربية') if current == 'en' else ('en','English')
+  href = '/?' + urlencode(params + [('lang',language)])
+  return f'<a class="language-toggle quiet" data-language-switch lang="{language}" href="{e(href)}">{label}</a>'
+
 
  def login_page(self,register=False,msg=''):
   form=account_form(public=True) if register else '<label>الرقم الوظيفي أو اسم المستخدم<input name="id" data-login-ascii autocomplete="username" dir="ltr" lang="en" pattern="[ -~]+" autocapitalize="none" spellcheck="false" maxlength="150" required></label><label>كلمة المرور<input type="password" name="password" data-login-ascii autocomplete="current-password" dir="ltr" lang="en" pattern="[ -~]+" maxlength="128" required></label>'
@@ -384,14 +393,14 @@ class H(BaseHTTPRequestHandler):
   status = f'<p role="status" class="auth-message">{e(msg)}</p>' if msg else ''
   out = f"""<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} | مستشفى الولادة والأطفال</title>
-  <link rel="stylesheet" href="/ui.css?v=24"></head><body class="auth-screen">
+  <link rel="stylesheet" href="/ui.css?v=25"></head><body class="auth-screen">
   <main class="auth-shell {'auth-register' if register else ''}"><div class="auth-brand">
   <img src="/logo.png" alt="تجمع حائل الصحي"><strong>مستشفى الولادة والأطفال</strong>
   <span dir="ltr">HIS and IT Service Portal</span></div><section class="auth-card"><div class="sectionhead"><h1>{title}</h1>{self.language_links()}</div>{status}
   <form method="post"><input type="hidden" name="op" value="{'register' if register else 'login'}">
   <div class="{'form-grid' if register else 'auth-fields'}">{form}</div><button>{title}</button></form>
   
-  </section></main><script src="/ui.js?v=24"></script></body></html>"""
+  </section></main>{self.pilot_name_translations()}<script src="/ui.js?v=25"></script></body></html>"""
   self.send_bytes(out.encode(),'text/html; charset=utf-8')
 
  def do_GET(self):
@@ -553,7 +562,7 @@ class H(BaseHTTPRequestHandler):
    c+='</tbody></table></div><div id="empty" class="empty" '+('hidden' if ts else '')+'>لا توجد طلبات مطابقة</div></section>'
   if page == 'home':
    c += self.monthly_awards()
-  out=f'''<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مستشفى الولادة والأطفال</title><link rel="stylesheet" href="/ui.css?v=24"><header><div class="brand"><img src="/logo.png" alt="تجمع حائل الصحي"><div><b>مستشفى الولادة والأطفال</b><small>HIS and IT Service Portal</small></div></div><div class="account">{self.language_links()}<span class="avatar">{e(u['name'][:1])}</span><div><b>{e(u['name'])}</b><small>{roles[r]}</small></div><a class="profile-link" href="/?p=profile" {'aria-current="page"' if page == 'profile' else ''}><span class="profile-icon" aria-hidden="true"></span>حسابي</a><form method="post"><input type="hidden" name="op" value="logout"><button class="quiet">خروج</button></form></div></header><div class="shell"><aside>{nav}<div class="asidefoot">بوابة الخدمات التقنية<br><small>بيئة اختبار محلية</small></div></aside><main>{c}<footer>بيئة تطوير محلية · لا تستخدم بيانات حقيقية</footer></main></div><script src="/ui.js?v=24"></script></html>'''
+  out=f'''<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مستشفى الولادة والأطفال</title><link rel="stylesheet" href="/ui.css?v=25"><header><div class="brand"><img src="/logo.png" alt="تجمع حائل الصحي"><div><b>مستشفى الولادة والأطفال</b><small>HIS and IT Service Portal</small></div></div><div class="account">{self.language_links()}<span class="avatar">{e(u['name'][:1])}</span><div><b>{e(u['name'])}</b><small>{roles[r]}</small></div><a class="profile-link" href="/?p=profile" {'aria-current="page"' if page == 'profile' else ''}><span class="profile-icon" aria-hidden="true"></span>حسابي</a><form method="post"><input type="hidden" name="op" value="logout"><button class="quiet">خروج</button></form></div></header><div class="shell"><aside>{nav}<div class="asidefoot">بوابة الخدمات التقنية<br><small>بيئة اختبار محلية</small></div></aside><main>{c}<footer>بيئة تطوير محلية · لا تستخدم بيانات حقيقية</footer></main></div>{self.pilot_name_translations()}<script src="/ui.js?v=25"></script></html>'''
   csrf = sessions[self.token()][2]
   out = out.replace(
    '<form method="post">', f'<form method="post"><input type="hidden" name="csrf" value="{csrf}">').replace(
@@ -962,7 +971,7 @@ class H(BaseHTTPRequestHandler):
  def fail(self, status, message):
   body = ('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" '
           'content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/ui.css">'
-          f'<main><section><h2>{e(message)}</h2><a href="/">العودة للبوابة</a></section></main><script src="/ui.js?v=24"></script></html>').encode()
+          f'<main><section><h2>{e(message)}</h2><a href="/">العودة للبوابة</a></section></main><script src="/ui.js?v=25"></script></html>').encode()
   self.send_response(status)
   self.send_header('Content-Type','text/html; charset=utf-8')
   self.send_header('Cache-Control','no-store')
@@ -1325,8 +1334,31 @@ def restore_remaining_pilot_logins():
   DB.execute('INSERT INTO pilot_migrations VALUES (?)',(migration,))
  print('Five remaining pilot credentials verified against persistent database',flush=True)
 
+def sync_pilot_display_names_and_queue():
+ names = json.loads(os.environ.get('MCH_PILOT_DISPLAY_NAMES','{}'))
+ with DB:
+  for username,(arabic,_) in names.items():
+   previous = DB.execute('SELECT name FROM accounts WHERE id=?',(username,)).fetchone()
+   if not previous or previous['name'] == arabic:
+    continue
+   DB.execute('UPDATE accounts SET name=? WHERE id=?',(arabic,username))
+   DB.execute('UPDATE tickets SET beneficiary=? WHERE beneficiary_id=? AND beneficiary=?',
+              (arabic,username,previous['name']))
+  migration = 'notify-pilot-lead-of-existing-pending-tickets'
+  if DB.execute('SELECT 1 FROM pilot_migrations WHERE name=?',(migration,)).fetchone():
+   return
+  for ticket in DB.execute('SELECT * FROM tickets WHERE status=?',(STATUS_PENDING,)):
+   recipients = ticket_recipients(ticket,STATUS_PENDING,ticket['assigned'])
+   if ('pilot-lead' in recipients and ticket['owner'] != 'pilot-lead'
+       and not DB.execute('SELECT 1 FROM notices WHERE recipient=? AND ticket=?',('pilot-lead',ticket['id'])).fetchone()):
+    DB.execute('INSERT INTO notices(recipient,ticket,message,stamp) VALUES(?,?,?,?)',
+               ('pilot-lead',ticket['id'],'تقديم الطلب',stamp()))
+  DB.execute('INSERT INTO pilot_migrations VALUES (?)',(migration,))
+ print('Pilot display names and existing lead queue synchronized',flush=True)
+
 if __name__ == '__main__':
  seed_test_accounts()
+ sync_pilot_display_names_and_queue()
  restore_thamer_login()
  restore_remaining_pilot_logins()
  server = HTTPServer(('0.0.0.0',PORT),H)
