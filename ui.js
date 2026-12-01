@@ -1,95 +1,3 @@
-const localized = (ar, en) => document.documentElement.lang === 'en' ? en : ar;
-const ticketTable = document.querySelector('#tickets');
-if (ticketTable) {
-  const filters = [...document.querySelectorAll('[data-filter]')];
-  const rows = [...ticketTable.querySelectorAll('tbody tr')];
-  const search = ticketTable.querySelector('#search');
-  let selected = 'all';
-
-  function filterTickets() {
-    const query = search.value.trim().toLocaleLowerCase();
-    let visible = 0;
-    for (const row of rows) {
-      row.hidden = (selected !== 'all' && row.dataset.kind !== selected)
-        || !row.textContent.toLocaleLowerCase().includes(query);
-      if (!row.hidden) visible++;
-    }
-    ticketTable.querySelector('#empty').hidden = visible > 0;
-    ticketTable.querySelector('#ticket-results').textContent = localized(`عدد الطلبات المعروضة: ${visible}`, `Requests shown: ${visible}`);
-  }
-
-  search.addEventListener('input', filterTickets);
-  for (const filter of filters) {
-    filter.addEventListener('click', () => {
-      selected = filter.dataset.filter;
-      for (const button of filters) {
-        button.setAttribute('aria-pressed', String(button === filter));
-      }
-      filterTickets();
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      ticketTable.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' });
-    });
-  }
-  filterTickets();
-}
-
-
-const serviceData = document.querySelector('#service-data');
-if (serviceData) {
-  const services = JSON.parse(serviceData.textContent);
-  const group = document.querySelector('#g');
-  const service = document.querySelector('#s');
-  const updateServices = () => {
-    service.replaceChildren(...services[group.value].map(label => new Option(document.documentElement.lang === 'en' ? translateLabel(label) : label, label)));
-  };
-  group.addEventListener('change', updateServices);
-  updateServices();
-}
-
-const staffSearch = document.querySelector('#staff-search');
-if (staffSearch) {
-  const staffRows = [...staffSearch.closest('section').querySelectorAll('tbody tr')];
-  staffSearch.addEventListener('input', () => {
-    const query = staffSearch.value.trim().toLocaleLowerCase();
-    for (const row of staffRows) {
-      row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
-    }
-    document.querySelector('#staff-empty').hidden = staffRows.some(row => !row.hidden);
-  });
-}
-
-const copyCode = document.querySelector('#copy-code');
-if (copyCode) {
-  copyCode.addEventListener('click', async () => {
-    const code = copyCode.parentElement.querySelector('strong');
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      copyCode.textContent = localized('تم النسخ','Copied');
-    } catch {
-      const selection = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(code);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      copyCode.textContent = localized('انسخ الرمز المحدد','Copy the selected code');
-    }
-  });
-}
-
-const passwordToggle = document.querySelector('[data-show-password]');
-if (passwordToggle) {
-  passwordToggle.hidden = false;
-  const form = passwordToggle.closest('form');
-  passwordToggle.addEventListener('click', () => {
-    const show = passwordToggle.getAttribute('aria-pressed') !== 'true';
-    for (const input of form.querySelectorAll('.password-fields input')) {
-      input.type = show ? 'text' : 'password';
-    }
-    passwordToggle.setAttribute('aria-pressed', String(show));
-    passwordToggle.textContent = show ? localized('إخفاء كلمات المرور','Hide passwords') : localized('إظهار كلمات المرور','Show passwords');
-  });
-}
-
 const english = Object.fromEntries(`
 مستشفى الولادة والأطفال|Maternity and Children's Hospital
 تجمع حائل الصحي|Hail Health Cluster
@@ -357,18 +265,16 @@ function translateLabel(label) {
   return label;
 }
 
-const languageToggle = document.querySelector('[data-language-toggle]');
 {
-  let useEnglish = false;
+  const selectedLanguage = new URLSearchParams(location.search).get('lang');
+  let useEnglish = selectedLanguage === 'en';
   try {
-    useEnglish = localStorage.getItem('mch-language') === 'en';
+    if (selectedLanguage === 'ar' || selectedLanguage === 'en') {
+      localStorage.setItem('mch-language', selectedLanguage);
+    } else {
+      useEnglish = localStorage.getItem('mch-language') === 'en';
+    }
   } catch {}
-  languageToggle?.addEventListener('click', () => {
-    try {
-      localStorage.setItem('mch-language', useEnglish ? 'ar' : 'en');
-      location.reload();
-    } catch {}
-  });
   if (useEnglish) {
     document.documentElement.lang = 'en';
     document.documentElement.dir = 'ltr';
@@ -390,12 +296,100 @@ const languageToggle = document.querySelector('[data-language-toggle]');
         }
       }
     }
-    if (languageToggle) {
-      languageToggle.textContent = 'العربية';
-      languageToggle.lang = 'ar';
-      languageToggle.setAttribute('aria-label','Switch to Arabic');
-    }
+
   }
+}
+
+const localized = (ar, en) => document.documentElement.lang === 'en' ? en : ar;
+const ticketTable = document.querySelector('#tickets');
+if (ticketTable) {
+  const filters = [...document.querySelectorAll('[data-filter]')];
+  const rows = [...ticketTable.querySelectorAll('tbody tr')];
+  const search = ticketTable.querySelector('#search');
+  let selected = 'all';
+
+  function filterTickets() {
+    const query = search.value.trim().toLocaleLowerCase();
+    let visible = 0;
+    for (const row of rows) {
+      row.hidden = (selected !== 'all' && row.dataset.kind !== selected)
+        || !row.textContent.toLocaleLowerCase().includes(query);
+      if (!row.hidden) visible++;
+    }
+    ticketTable.querySelector('#empty').hidden = visible > 0;
+    ticketTable.querySelector('#ticket-results').textContent = localized(`عدد الطلبات المعروضة: ${visible}`, `Requests shown: ${visible}`);
+  }
+
+  search.addEventListener('input', filterTickets);
+  for (const filter of filters) {
+    filter.addEventListener('click', () => {
+      selected = filter.dataset.filter;
+      for (const button of filters) {
+        button.setAttribute('aria-pressed', String(button === filter));
+      }
+      filterTickets();
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      ticketTable.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' });
+    });
+  }
+  filterTickets();
+}
+
+
+const serviceData = document.querySelector('#service-data');
+if (serviceData) {
+  const services = JSON.parse(serviceData.textContent);
+  const group = document.querySelector('#g');
+  const service = document.querySelector('#s');
+  const updateServices = () => {
+    service.replaceChildren(...services[group.value].map(label => new Option(document.documentElement.lang === 'en' ? translateLabel(label) : label, label)));
+  };
+  group.addEventListener('change', updateServices);
+  updateServices();
+}
+
+const staffSearch = document.querySelector('#staff-search');
+if (staffSearch) {
+  const staffRows = [...staffSearch.closest('section').querySelectorAll('tbody tr')];
+  staffSearch.addEventListener('input', () => {
+    const query = staffSearch.value.trim().toLocaleLowerCase();
+    for (const row of staffRows) {
+      row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
+    }
+    document.querySelector('#staff-empty').hidden = staffRows.some(row => !row.hidden);
+  });
+}
+
+const copyCode = document.querySelector('#copy-code');
+if (copyCode) {
+  copyCode.addEventListener('click', async () => {
+    const code = copyCode.parentElement.querySelector('strong');
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      copyCode.textContent = localized('تم النسخ','Copied');
+    } catch {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      copyCode.textContent = localized('انسخ الرمز المحدد','Copy the selected code');
+    }
+  });
+}
+
+const passwordToggle = document.querySelector('[data-show-password]');
+if (passwordToggle) {
+  passwordToggle.hidden = false;
+  const form = passwordToggle.closest('form');
+  passwordToggle.addEventListener('click', () => {
+    const show = passwordToggle.getAttribute('aria-pressed') !== 'true';
+    for (const input of form.querySelectorAll('.password-fields input')) {
+      input.type = show ? 'text' : 'password';
+    }
+    passwordToggle.setAttribute('aria-pressed', String(show));
+    passwordToggle.textContent = show ? localized('إخفاء كلمات المرور','Hide passwords') : localized('إظهار كلمات المرور','Show passwords');
+  });
 }
 
 for (const input of document.querySelectorAll('[data-login-ascii]')) {
