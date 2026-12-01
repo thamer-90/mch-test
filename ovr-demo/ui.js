@@ -363,7 +363,7 @@ function matrixHTML(i,l) {
 function create() {
   const reporter=state.account?.startsWith("reporter");
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
-    formHTML([1,3,2,4,5,6],{1:{reporting:reporter?state.profile.department:undefined,responding:3},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
+    formHTML([1,3,2,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
   configureForm(async data=>{
     if (!reporter) data[5]={anonymous:true};
@@ -411,10 +411,17 @@ function sectionSummary(n,record,r) {
 function workflow(r) {
   const order=r.workflow===2 ? ["intake","assessment","review","response","closed"] : Object.keys(stages).filter(step=>step!=="intake");
   const index=order.indexOf(r.stage);
+  const responsibleDepartment=r.sections["1"]?.[r.stage==="response"?"responding":"reporting"];
+  const department=field(1,"reporting").choices[responsibleDepartment];
+  const head=Object.entries(schema.usernames).find(([,account])=>
+    account.startsWith("manager") && schema.roles[account]===responsibleDepartment);
+  const departmentHead=department && head ?
+    esc(t("رئيس قسم ","Head of ")+tr(department))+' <code dir="ltr">'+esc(head[0])+'</code>' :
+    t("رئيس القسم المعني","Responding department head");
   const next={
     intake:t("إدارة المخاطر","Risk Management"),
-    assessment:t("رئيس القسم","Department head"), review:t("إدارة المخاطر","Risk Management"),
-    response:t("القسم المعني بالرد","Responding department"), release:t("إدارة المخاطر","Risk Management"),
+    assessment:departmentHead, review:t("إدارة المخاطر","Risk Management"),
+    response:departmentHead, release:t("إدارة المخاطر","Risk Management"),
     feedback:t("المُبلّغ والمدير المباشر، ثم إدارة المخاطر للإغلاق","Reporter and direct manager, then Risk Management for closure")
   };
   return '<section class="panel workflow"><h2>'+t("مسار البلاغ","Report workflow")+'</h2><ol>'+
