@@ -13,7 +13,7 @@ import re
 import unicodedata
 os.chdir(Path(__file__).resolve().parent)
 os.umask(0o077)
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 PILOT_ORIGIN = os.environ.get('MCH_PILOT_ORIGIN','').rstrip('/')
 origin = urlsplit(PILOT_ORIGIN)
 if origin.scheme != 'https' or not origin.hostname or origin.path or origin.username or origin.query or origin.fragment:
@@ -369,20 +369,29 @@ class H(BaseHTTPRequestHandler):
   self.send_header('Cache-Control','no-store')
   if cookie:self.send_header('Set-Cookie',cookie)
   self.end_headers()
+ def language_links(self):
+  params = [(key,value) for key,values in parse_qs(urlparse(self.path).query).items()
+            if key != 'lang' for value in values]
+  links = []
+  for language,label in (('ar','العربية'),('en','English')):
+   href = '/?' + urlencode(params + [('lang',language)])
+   links.append(f'<a class="language-toggle quiet" lang="{language}" href="{e(href)}">{label}</a>')
+  return '<nav class="language-links" aria-label="Language">' + ''.join(links) + '</nav>'
+
  def login_page(self,register=False,msg=''):
   form=account_form(public=True) if register else '<label>الرقم الوظيفي أو اسم المستخدم<input name="id" data-login-ascii autocomplete="username" dir="ltr" lang="en" pattern="[ -~]+" autocapitalize="none" spellcheck="false" maxlength="150" required></label><label>كلمة المرور<input type="password" name="password" data-login-ascii autocomplete="current-password" dir="ltr" lang="en" pattern="[ -~]+" maxlength="128" required></label>'
   title = 'إنشاء الحساب' if register else 'تسجيل الدخول'
   status = f'<p role="status" class="auth-message">{e(msg)}</p>' if msg else ''
   out = f"""<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} | مستشفى الولادة والأطفال</title>
-  <link rel="stylesheet" href="/ui.css?v=23"></head><body class="auth-screen">
+  <link rel="stylesheet" href="/ui.css?v=24"></head><body class="auth-screen">
   <main class="auth-shell {'auth-register' if register else ''}"><div class="auth-brand">
   <img src="/logo.png" alt="تجمع حائل الصحي"><strong>مستشفى الولادة والأطفال</strong>
-  <span dir="ltr">HIS and IT Service Portal</span></div><section class="auth-card"><div class="sectionhead"><h1>{title}</h1><button type="button" class="language-toggle quiet" data-language-toggle lang="en" aria-label="Change language">English</button></div>{status}
+  <span dir="ltr">HIS and IT Service Portal</span></div><section class="auth-card"><div class="sectionhead"><h1>{title}</h1>{self.language_links()}</div>{status}
   <form method="post"><input type="hidden" name="op" value="{'register' if register else 'login'}">
   <div class="{'form-grid' if register else 'auth-fields'}">{form}</div><button>{title}</button></form>
   
-  </section></main><script src="/ui.js?v=23"></script></body></html>"""
+  </section></main><script src="/ui.js?v=24"></script></body></html>"""
   self.send_bytes(out.encode(),'text/html; charset=utf-8')
 
  def do_GET(self):
@@ -544,7 +553,7 @@ class H(BaseHTTPRequestHandler):
    c+='</tbody></table></div><div id="empty" class="empty" '+('hidden' if ts else '')+'>لا توجد طلبات مطابقة</div></section>'
   if page == 'home':
    c += self.monthly_awards()
-  out=f'''<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مستشفى الولادة والأطفال</title><link rel="stylesheet" href="/ui.css?v=23"><header><div class="brand"><img src="/logo.png" alt="تجمع حائل الصحي"><div><b>مستشفى الولادة والأطفال</b><small>HIS and IT Service Portal</small></div></div><div class="account"><button type="button" class="language-toggle quiet" data-language-toggle lang="en" aria-label="Change language">English</button><span class="avatar">{e(u['name'][:1])}</span><div><b>{e(u['name'])}</b><small>{roles[r]}</small></div><a class="profile-link" href="/?p=profile" {'aria-current="page"' if page == 'profile' else ''}><span class="profile-icon" aria-hidden="true"></span>حسابي</a><form method="post"><input type="hidden" name="op" value="logout"><button class="quiet">خروج</button></form></div></header><div class="shell"><aside>{nav}<div class="asidefoot">بوابة الخدمات التقنية<br><small>بيئة اختبار محلية</small></div></aside><main>{c}<footer>بيئة تطوير محلية · لا تستخدم بيانات حقيقية</footer></main></div><script src="/ui.js?v=23"></script></html>'''
+  out=f'''<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مستشفى الولادة والأطفال</title><link rel="stylesheet" href="/ui.css?v=24"><header><div class="brand"><img src="/logo.png" alt="تجمع حائل الصحي"><div><b>مستشفى الولادة والأطفال</b><small>HIS and IT Service Portal</small></div></div><div class="account">{self.language_links()}<span class="avatar">{e(u['name'][:1])}</span><div><b>{e(u['name'])}</b><small>{roles[r]}</small></div><a class="profile-link" href="/?p=profile" {'aria-current="page"' if page == 'profile' else ''}><span class="profile-icon" aria-hidden="true"></span>حسابي</a><form method="post"><input type="hidden" name="op" value="logout"><button class="quiet">خروج</button></form></div></header><div class="shell"><aside>{nav}<div class="asidefoot">بوابة الخدمات التقنية<br><small>بيئة اختبار محلية</small></div></aside><main>{c}<footer>بيئة تطوير محلية · لا تستخدم بيانات حقيقية</footer></main></div><script src="/ui.js?v=24"></script></html>'''
   csrf = sessions[self.token()][2]
   out = out.replace(
    '<form method="post">', f'<form method="post"><input type="hidden" name="csrf" value="{csrf}">').replace(
@@ -953,7 +962,7 @@ class H(BaseHTTPRequestHandler):
  def fail(self, status, message):
   body = ('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" '
           'content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/ui.css">'
-          f'<main><section><h2>{e(message)}</h2><a href="/">العودة للبوابة</a></section></main><script src="/ui.js?v=23"></script></html>').encode()
+          f'<main><section><h2>{e(message)}</h2><a href="/">العودة للبوابة</a></section></main><script src="/ui.js?v=24"></script></html>').encode()
   self.send_response(status)
   self.send_header('Content-Type','text/html; charset=utf-8')
   self.send_header('Cache-Control','no-store')
@@ -1021,7 +1030,7 @@ class H(BaseHTTPRequestHandler):
   recent = [t for t in login_attempts.get(self.client_address[0],[]) if now-t < 60]
   if len(recent) >= 20:
    return self.fail(429,'محاولات دخول كثيرة. أعد المحاولة بعد دقيقة.')
-  identifier, password = p.get('id',''), p.get('password','')
+  identifier, password = p.get('id','').strip(), p.get('password','')
   aliases = {'mchadmin':'pilot-admin','khalaf':'pilot-lead','hind':'pilot-his',
              'helalh':'pilot-it'}
   if identifier.isascii():
@@ -1261,17 +1270,23 @@ def seed_test_accounts():
   ('Thamer','موظف المعلوماتية التجريبي',groups[1],3,'THAMER'),
   ('Turki','موظف المعلوماتية التجريبي',groups[1],3,'TURKI'),
  )
- if DB.execute('SELECT 1 FROM accounts').fetchone():
-  accounts = tuple(item for item in accounts[-2:] if not DB.execute(
-   'SELECT 1 FROM accounts WHERE lower(id)=lower(?)',(item[0],)).fetchone())
- if not accounts:
+ DB.execute('CREATE TABLE IF NOT EXISTS pilot_migrations (name TEXT PRIMARY KEY)')
+ if DB.execute("SELECT 1 FROM pilot_migrations WHERE name='align-login-v24'").fetchone():
   return
  passwords = [os.environ.get('MCH_PASSWORD_'+item[-1],'') for item in accounts]
  if len(set(passwords)) != len(accounts) or any(not re.fullmatch('[!-~]{16,128}',pw) for pw in passwords):
   raise RuntimeError('Set a unique password of at least 16 characters for every pilot account.')
  with DB:
   for (username,name,department,role,_), password in zip(accounts,passwords):
-   add_account(username,name,department,role,password,'نشط',username+'@example.invalid',job=roles[role])
+   row = DB.execute('SELECT id,salt,password FROM accounts WHERE lower(id)=lower(?)',(username,)).fetchone()
+   if not row:
+    add_account(username,name,department,role,password,'نشط',username.lower()+'@example.invalid',job=roles[role])
+   elif not hmac.compare_digest(digest(password,row['salt']),row['password']):
+    salt = secrets.token_hex(16)
+    DB.execute('UPDATE accounts SET salt=?,password=? WHERE id=?',(salt,digest(password,salt),row['id']))
+  DB.execute("INSERT INTO pilot_migrations VALUES ('align-login-v24')")
+ print('Pilot account login configuration aligned',flush=True)
+
 
 if __name__ == '__main__':
  seed_test_accounts()
