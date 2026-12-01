@@ -1,0 +1,490 @@
+"use strict";
+const app = document.querySelector("#app");
+let lang = localStorage.getItem("ovr-lang") === "en" ? 1 : 0;
+let activeAction = null;
+let schema, state, current = "home", tracking = null, selected = null;
+const t = (ar, en) => lang ? en : ar;
+const tr = pair => pair[lang];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const field = (n,k) => schema.sections[n].fields.find(f => f.key === k);
+const actionFields = {assess:[7,8,9,12],review:[10,11],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
+const stages = {
+  intake:["مراجعة وتدقيق إدارة المخاطر","Risk Management intake"],
+  assessment:["التقييم الأولي","Initial assessment"],review:["مراجعة المخاطر","Risk review"],
+  response:["خطة منع التكرار","Prevention plan"],release:["إرسال الرد","Feedback release"],
+  feedback:["تأكيد مراجعة الرد","Feedback review"],closed:["مغلق","Closed"]
+};
+const actions = {
+  route:["إحالة لرئيس القسم بعد التدقيق","Refer to department head after screening"],
+  receive:["تأكيد استلام البلاغ","Acknowledge receipt"],assess:["إرسال التقييم","Submit assessment"],
+  review:["اعتماد التقييم وإحالة البلاغ","Approve and route"],respond:["إرسال خطة منع التكرار","Submit prevention plan"],
+  release:["إتاحة الرد للمُبلّغ ومديره","Release feedback to reporter and manager"],
+  "reporter-feedback":["إرسال مراجعة المُبلّغ","Submit reporter feedback"],
+  "manager-feedback":["إرسال مراجعة المدير","Submit manager feedback"],close:["إغلاق البلاغ","Close report"]
+};
+const errors = {
+  username_taken:["اسم المستخدم مستخدم بالفعل.","That username is already taken."],
+  credentials:["اسم المستخدم أو كلمة المرور غير صحيحة.","Incorrect username or password."],
+  digits:["استخدم الأرقام الإنجليزية من 0 إلى 9 في الحقول الرقمية.","Use the digits 0–9 in numeric fields."],
+  invalid:["راجع البيانات المدخلة.","Check the entered values."],required:["أكمل الحقول المطلوبة والملاحظات عند عدم الرضا.","Complete required fields and explain any dissatisfaction."],
+  factors:["اختر ثلاثة عوامل مساهمة كحد أقصى.","Choose up to three contributing factors."],dates:["تحقق من تسلسل وقت الحدث والاكتشاف ومن أن الوقت ليس في المستقبل.","Check that discovery follows the event and is not in the future."],
+  denied:["هذه العملية غير متاحة لهذا الحساب أو في حالة البلاغ الحالية.","This action is unavailable for this account or report stage."],
+  missing:["تعذّر العثور على البلاغ بهذا الرقم والمفتاح.","No report matches this reference and key."],
+  network:["تعذّر الاتصال بالنظام.","Could not reach the system."]
+};
+async function api(path, data) {
+  const options = data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)};
+  let response;
+  try { response = await fetch("/api/" + path, options); }
+  catch { throw new Error("network"); }
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+function button(label, id, css="") {
+  return '<button type="button" class="' + css + '" id="' + id + '">' + esc(label) + '</button>';
+}
+function on(id, event, fn) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener(event, async e => {
+    try { await fn(e); }
+    catch (err) { notice(tr(errors[err.message] || errors.network), true); }
+  });
+}
+function notice(message, error=false) {
+  const el = document.querySelector("#notice");
+  if (!el) return;
+  el.textContent = message;
+  el.className = error ? "notice error" : "notice";
+  el.scrollIntoView({block:"nearest"});
+}
+function heading(title, subtitle) {
+  return '<div class="page-title"><h1>' + title + '</h1><p>' + subtitle + '</p></div>';
+}
+function refreshHeader() {
+  document.documentElement.lang = lang ? "en" : "ar";
+  document.documentElement.dir = lang ? "ltr" : "rtl";
+  document.querySelector("#hospital").textContent = t("مستشفى الولادة والأطفال","Maternity and Children's Hospital");
+  document.querySelector("#quality").textContent = t("قسم الجودة وسلامة المرضى","Quality and Patient Safety Department");
+  document.querySelector("#language").textContent = lang ? "العربية" : "English";
+}
+let reportFilter="all";
+
+function render() {
+  activeAction=null;
+  refreshHeader();
+  const loggedIn=Boolean(state.account);
+  const accountButton=document.querySelector("#account-page");
+  accountButton.hidden=!loggedIn;
+  accountButton.textContent=t("حسابي","My account");
+  accountButton.onclick=()=>{current="account";render();};
+  const navigation='<nav aria-label="'+t("التنقل","Navigation")+'">'+
+    button(loggedIn?t("لوحة البلاغات","Reports"):t("تسجيل الدخول","Sign in"),"home",current==="home"?"nav-active":"outline")+
+    button(loggedIn?t("بلاغ جديد","New report"):t("بلاغ مجهول","Anonymous report"),"new",current==="new"?"nav-active":"outline")+
+    button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track",current==="track"?"nav-active":"outline")+'</nav>';
+  app.innerHTML='<div class="demobar"><span>'+t("نسخة تجريبية · بيانات وهمية فقط","Demo · Synthetic data only")+'</span></div>'+
+    '<div class="'+(loggedIn?"workspace":"guest-workspace")+'">'+
+    (loggedIn?'<aside class="workspace-nav">'+navigation+button(t("خروج","Sign out"),"logout","outline")+'</aside>':
+      current!=="home"?navigation:"")+
+    '<div class="workspace-body"><div id="notice" role="status"></div><div id="page"></div></div></div>';
+  on("logout","click",async ()=>{
+    await api("logout",{});
+    tracking=null; selected=null; reportFilter="all"; current="home"; await refresh();
+  });
+  on("home","click",()=>{ current="home"; selected=null; tracking=null; render(); });
+  on("new","click",()=>{ current="new"; render(); });
+  on("track","click",()=>{ current="track"; render(); });
+  if (current === "detail") detail();
+  else if (current === "new") create();
+  else if (current === "track") track();
+  else if (current === "receipt") receipt();
+  else if (current==="register" && !loggedIn) register();
+  else if (current==="account" && loggedIn) myAccount();
+  else if (loggedIn) overview();
+  else login();
+}
+function roleLabel(account) {
+  if (account==="risk") return t("إدارة المخاطر","Risk Management");
+  const department=tr(field(1,"reporting").choices[account===state.account?state.profile.department:schema.roles[account]]);
+  return account.startsWith("manager")
+    ? t("رئيس قسم "+department,"Head of "+department)
+    : t("موظفة قسم "+department,department+" employee");
+}
+function profile(account) {
+  const name=tr(state.profile.names);
+  const hour=Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",hourCycle:"h23"}).format(new Date()));
+  const greeting=hour<12?t("صباح الخير","Good morning"):t("مساء الخير","Good evening");
+  return '<section class="profile"><div class="profile-main"><p class="profile-context">'+t("لوحة البلاغات","Reports dashboard")+'</p><h1>'+esc(greeting+(lang?", ":"، ")+name)+
+    '</h1><p class="profile-role">'+esc(roleLabel(account))+'</p></div>'+
+    '</section>';
+}
+function login() {
+  const accounts=Object.entries(schema.usernames);
+  document.querySelector("#page").innerHTML='<div class="access-layout">'+
+    '<section class="access-intro"><div class="access-art" aria-hidden="true"><i></i><i></i><i></i></div><div class="access-copy"><h1>'+
+    t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
+    t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
+    '</p></div><div class="access-options">'+
+    button(t("إبلاغ مجهول","Report anonymously"),"guest-new","access-option")+
+    button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","access-option")+
+    '</div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
+    '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)?" maxlength="24" required></label>'+
+    '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{8}" maxlength="8" required></label>'+
+    button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
+    '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+
+    button(t("إنشاء حساب","Create account"),"register","outline register-link")+
+    '<details class="access-directory"><summary>'+t("دليل الحسابات التجريبية","Demo account directory")+'</summary><p>'+t("كلمة المرور للجميع","Shared password")+
+    ' <code dir="ltr">12345678</code></p><label>'+t("ابحث بالاسم أو القسم أو اسم المستخدم","Search by name, department, or username")+
+    '<input id="account-search" type="search"></label><ul>'+accounts.map(([user,account])=>'<li><button type="button" data-user="'+user+
+    '"><span>'+esc(tr(schema.names[account])+' · '+roleLabel(account))+'</span><code dir="ltr">'+user+'</code></button></li>').join("")+
+    '</ul><p id="accounts-empty" hidden>'+t("لا توجد حسابات مطابقة.","No matching accounts.")+'</p></details></section></div>';
+  on("register","click",()=>{current="register";render();});
+  on("show-password","click",e=>{
+    const input=document.querySelector("#password");
+    const reveal=input.type==="password";
+    input.type=reveal?"text":"password";
+    e.currentTarget.textContent=reveal?t("إخفاء","Hide"):t("إظهار","Show");
+  });
+  const directory=document.querySelector(".access-directory");
+  const choices=[...directory.querySelectorAll("[data-user]")];
+  on("account-search","input",e=>{
+    const query=e.target.value.trim().toLowerCase();
+    for (const choice of choices) choice.parentElement.hidden=!choice.textContent.toLowerCase().includes(query);
+    document.querySelector("#accounts-empty").hidden=choices.some(choice=>!choice.parentElement.hidden);
+  });
+  for (const choice of choices) choice.addEventListener("click",()=>{
+    document.querySelector("#username").value=choice.dataset.user;
+    directory.open=false;
+    document.querySelector("#password").focus();
+  });
+  on("guest-new","click",()=>{current="new";render();});
+  on("guest-track","click",()=>{current="track";render();});
+  on("username","input",e=>{e.target.value=e.target.value.replace(/[^A-Za-z0-9-]/g,"");});
+  on("password","input",e=>{e.target.value=e.target.value.replace(/[^0-9]/g,"");});
+  on("login","submit",async e=>{
+    e.preventDefault();
+    const submit=e.target.querySelector("button");
+    submit.disabled=true;
+    try {
+      await api("login",{username:document.querySelector("#username").value,password:document.querySelector("#password").value});
+      await refresh();
+    } finally { submit.disabled=false; }
+  });
+}
+function myAccount() {
+  const profile=state.profile;
+  document.querySelector("#page").innerHTML=heading(t("حسابي","My account"),roleLabel(state.account))+
+    '<section class="panel account-details"><dl><div><dt>'+t("الاسم","Name")+'</dt><dd>'+esc(tr(profile.names))+
+    '</dd></div><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><code dir="ltr">'+esc(profile.username)+
+    '</code></dd></div><div><dt>'+t("الدور والقسم","Role and department")+'</dt><dd>'+esc(roleLabel(state.account))+'</dd></div></dl></section>';
+}
+function register() {
+  const departments=field(1,"reporting").choices;
+  document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب تجريبي","Create a demo account")+'</h2><form id="register-form">'+
+    '<label>'+t("اسم للعرض (وهمي)","Display name (fictional)")+'<input name="name" maxlength="60" required></label>'+
+    '<label>'+t("اسم المستخدم","Username")+'<input name="username" dir="ltr" maxlength="24" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)?" autocomplete="username" required></label>'+
+    '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
+    departments.map((dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>').join("")+'</select></label>'+
+    '<label>'+t("كلمة المرور التجريبية","Demo password")+'<input name="password" dir="ltr" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></label>'+
+    '<p class="muted">'+t("كلمة المرور للتجربة","Demo password")+' <code dir="ltr">12345678</code></p>'+
+    '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
+  on("register-form","submit",async e=>{
+    e.preventDefault();
+    const values=new FormData(e.target);
+    const submit=e.target.querySelector('button[type="submit"]');
+    submit.disabled=true;
+    try {
+      await api("register",{name:values.get("name"),username:values.get("username"),department:Number(values.get("department")),password:values.get("password")});
+      current="home";
+      await refresh();
+    } finally { submit.disabled=false; }
+  });
+}
+async function refresh() { state = await api("state"); render(); }
+function scoreInfo(score) {
+  if (!score) return ["", ""];
+  if (score <= 3) return ["low",t("منخفض","Low")];
+  if (score <= 6) return ["moderate",t("متوسط","Moderate")];
+  if (score <= 12) return ["high",t("مرتفع","High")];
+  return ["extreme",t("شديد","Extreme")];
+}
+const dateTime = value => new Intl.DateTimeFormat(lang ? "en-GB" : "ar-SA-u-ca-gregory",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Riyadh"}).format(new Date(value));
+function overview() {
+  const reports = [...state.reports].sort((a,b)=>Number(Boolean(b.actions.length))-Number(Boolean(a.actions.length)));
+  const flagged = reports.filter(r=>Object.values(r.deadlines).some(d=>d.state==="overdue"));
+  const depts = field(1,"reporting").choices, categories = field(10,"category").choices;
+  const chart = (title, counts, labels) => {
+    const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,5);
+    return '<section class="panel"><h2>' + title + '</h2>' + (sorted.length ? sorted.map(([i,count])=>'<div class="graph"><span>' + tr(labels[i]) + '</span><meter min="0" max="' + sorted[0][1] + '" value="' + count + '"></meter><strong>' + count + '</strong></div>').join("") : '<p class="muted">'+t("لا توجد بيانات بعد","No data yet")+'</p>') + '</section>';
+  };
+  const groups=[
+    ["all",t("كل البلاغات","All reports"),reports],
+    ["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(r=>r.actions.length)],
+    ["open",t("قيد المتابعة","In progress"),reports.filter(r=>r.stage!=="closed")],
+    ["closed",t("المغلقة","Closed"),reports.filter(r=>r.stage==="closed")]
+  ];
+  if (state.stats) groups.push(["late",t("تجاوزت المهلة","Overdue"),flagged]);
+  const visible=groups.find(([key])=>key===reportFilter)?.[2] ?? reports;
+  document.querySelector("#page").innerHTML=profile(state.account)+
+    '<section class="panel inbox"><div class="inbox-head"><h2>'+t("البلاغات","Reports")+'</h2>'+button(t("＋ بلاغ جديد","＋ New report"),"inbox-new")+'</div>'+
+    '<div class="report-filters" role="group" aria-label="'+t("تصفية البلاغات","Filter reports")+'">'+groups.map(([key,label,items])=>
+      '<button type="button" id="filter-'+key+'" aria-pressed="'+(key===reportFilter)+'"><span>'+label+'</span><strong>'+items.length+'</strong></button>'
+    ).join("")+'</div>'+
+    (visible.length ? visible.map((r,i)=>'<button class="report-row" id="report-'+i+'"><span class="row-title"><b dir="ltr">'+esc(r.id)+
+      '</b><small>'+tr(depts[r.sections["1"].reporting])+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
+      tr(stages[r.stage])+'</span>'+(r.actions.length?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
+      (flagged.includes(r)?'<span class="pill extreme">'+t("تجاوز المهلة","Overdue")+'</span>':"")+'</span><span class="row-arrow" aria-hidden="true">›</span></button>').join("") :
+      '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
+    (state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
+      chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
+  on("inbox-new","click",()=>{current="new";render();});
+  groups.forEach(([key])=>on("filter-"+key,"click",()=>{
+    reportFilter=key;
+    overview();
+    document.querySelector("#filter-"+key).focus();
+  }));
+  visible.forEach((r,i)=>on("report-"+i,"click",()=>openReport(r.id)));
+}
+function collect(form) {
+  const data={};
+  for (const el of form.querySelectorAll("[data-field]")) {
+    const wrap=el.closest("[data-wrap]");
+    if (wrap.hidden || wrap.closest("fieldset").hidden || el.disabled) continue;
+    const [n,k] = el.dataset.field.split(".");
+    data[n] ??= {};
+    const f=field(n,k);
+    if (f.kind==="multi") {
+      data[n][k] ??= [];
+      if (el.checked) data[n][k].push(Number(el.value));
+    } else if (f.kind==="check") data[n][k]=el.checked;
+    else if (el.value!=="") data[n][k]=f.kind==="select" ? Number(el.value) : el.value;
+  }
+  return data;
+}
+function fieldHTML(n,f,v) {
+  const name=n+"."+f.key;
+  const label=esc(tr(f.label));
+  const attr=' data-field="'+name+'"';
+  let control;
+  if (f.kind==="multi" || f.kind==="check") {
+    const list=f.kind==="multi" ? f.choices : [f.label];
+    control='<div class="options">'+list.map((p,i)=>'<label data-option="'+i+'"><input type="checkbox"'+attr+' value="'+i+'"'+ ((f.kind==="check" ? v===true : (v||[]).includes(i)) ? " checked" : "")+'> '+esc(tr(p))+'</label>').join("")+'</div>';
+  } else if (f.kind==="select") {
+    control='<select'+attr+' aria-label="'+label+'"><option value="">'+t("اختر","Select")+'</option>'+f.choices.map((p,i)=>'<option value="'+i+'"'+(v===i?" selected":"")+'>'+esc(tr(p))+'</option>').join("")+'</select>';
+  } else if (f.kind==="area") {
+    control='<textarea'+attr+' aria-label="'+label+'" maxlength="6000">'+esc(v)+'</textarea>';
+  } else {
+    const type = f.kind==="digits" ? "text" : f.kind;
+    const extra = f.kind==="digits" ? ' dir="ltr" inputmode="numeric" pattern="[0-9]{1,32}" maxlength="32"' : ' maxlength="240"';
+    control='<input'+attr+extra+' aria-label="'+label+'" type="'+type+'" value="'+esc(v)+'">';
+  }
+  if (f.kind==="datetime-local" || f.kind==="date") {
+    const riyadhDate = new Date(Date.now()+3*60*60*1000).toISOString();
+    const max = riyadhDate.slice(0,f.kind==="date"?10:16);
+    control=control.replace("<input",'<input dir="ltr" max="'+max+'"');
+    if (f.kind==="datetime-local") {
+      control='<div class="date-control">'+control+'<button type="button" class="outline" data-now="'+name+'">'+t("الآن","Now")+'</button></div>';
+    }
+  }
+  return '<div class="field '+(["multi","area","check"].includes(f.kind)?"wide":"")+'" data-wrap="'+name+'">'+(f.kind!=="check" ? '<span>'+label+(f.required?' <b class="required">*</b>':'')+'</span>' : '')+control+'</div>';
+}
+function filters() {
+  return '<div class="quick wide"><button type="button" data-filter="all">'+t("الكل","All")+'</button><button type="button" data-filter="10">'+t("الولادة","Labor & delivery")+'</button><button type="button" data-filter="peds">'+t("الأطفال وحديثو الولادة","Pediatrics & neonates")+'</button><button type="button" data-filter="6">'+t("الأدوية","Medication")+'</button><button type="button" data-filter="8">'+t("السقوط","Falls")+'</button><button type="button" data-filter="28">'+t("هوية المريض أو المولود","Patient / newborn ID")+'</button></div>';
+}
+function formHTML(numbers, values, label) {
+  return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend><b>'+n+'</b> '+tr(schema.sections[n].label)+'</legend><div class="fields">'+
+    (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
+    (n===12?'<div class="wide" id="matrix"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
+}
+function configureForm(submit) {
+  const form=document.querySelector("#ovr-form");
+  const wrap=(n,k)=>form.querySelector('[data-wrap="'+n+'.'+k+'"]');
+  const section=n=>form.querySelector('[data-section="'+n+'"]');
+  const show=(el,visible)=>{if (el) el.hidden=!visible;};
+  const sync=()=>{
+    const val=(n,k)=>wrap(n,k)?.querySelector("input,select,textarea");
+    if (section(2)) show(section(2),["0","1"].includes(val(3,"type").value));
+    for (const k of ["name","mobile","email","title"]) show(wrap(5,k),!val(5,"anonymous")?.checked);
+    if (selected?.sections["5"]?.anonymous) for (const k of ["name","title","badge","signature"]) show(wrap(14,k),false);
+    for (const k of ["injury_types","harm"]) show(wrap(7,k),val(7,"injury")?.value==="0");
+    show(wrap(7,"med_code"),val(7,"medication")?.checked);
+    show(wrap(10,"med_code"),wrap(10,"category")?.querySelector('input[value="6"]')?.checked);
+    const count=wrap(9,"factors")?.querySelectorAll("input:checked").length;
+    wrap(9,"factors")?.querySelectorAll("input").forEach(input=>{ input.disabled=count>=3 && !input.checked; });
+    for (const el of form.querySelectorAll("[data-field]")) {
+      const [n,k]=el.dataset.field.split(".");
+      const f=field(n,k);
+      if (f.kind!=="multi" && f.kind!=="check") el.required=!wrap(n,k).hidden && !section(n).hidden && (f.required || (k==="comments" && val(n,"satisfied")?.value==="1"));
+    }
+    const matrix=document.querySelector("#matrix");
+    if (matrix) {
+      const i=val(12,"impact").value, l=val(12,"likelihood").value;
+      matrix.innerHTML=matrixHTML(i,l);
+    }
+  };
+  form.querySelectorAll("[data-now]").forEach(button=>button.addEventListener("click",()=>{
+    const input=form.querySelector('[data-field="'+button.dataset.now+'"]');
+    input.value=new Date(Date.now()+3*60*60*1000).toISOString().slice(0,16);
+    sync();
+  }));
+  form.addEventListener("change",sync);
+  form.addEventListener("input",e=>{
+    if(e.target.matches('input[inputmode="numeric"]')) e.target.value=e.target.value.replace(/[^0-9]/g,"");
+  });
+  form.querySelectorAll("[data-filter]").forEach(b=>b.addEventListener("click",()=>{
+    form.querySelectorAll("[data-filter]").forEach(c=>c.setAttribute("aria-pressed",String(c===b)));
+    const filter=b.dataset.filter;
+    wrap(10,"category").querySelectorAll("[data-option]").forEach(el=>{
+      el.hidden=!["all","peds"].includes(filter) && el.dataset.option!==filter && !el.querySelector("input").checked;
+    });
+    if (filter==="peds") wrap(10,"audience").scrollIntoView({block:"nearest"});
+  }));
+  sync();
+  form.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const save=form.querySelector("button[type=submit]");
+    save.disabled=true;
+    try { await submit(collect(form)); }
+    catch(err) { notice(tr(errors[err.message] || errors.network),true); }
+    finally { save.disabled=false; }
+  });
+}
+function matrixHTML(i,l) {
+  const result=i!=="" && l!=="" ? (+i+1)*(+l+1) : 0;
+  const [color,label]=scoreInfo(result);
+  return (result?'<p><span class="pill '+color+'">'+result+' · '+label+'</span></p>':'') +
+    '<table class="matrix"><thead><tr><th>'+t("الأثر / الاحتمالية","Impact / Likelihood")+'</th>'+
+    field(12,"likelihood").choices.map(c=>'<th>'+tr(c)+'</th>').join("")+'</tr></thead><tbody>'+
+    [4,3,2,1,0].map(row=>'<tr><th>'+tr(field(12,"impact").choices[row])+'</th>'+[0,1,2,3,4].map(col=>{
+      const score=(row+1)*(col+1);
+      return '<td class="'+scoreInfo(score)[0]+(String(row)===i && String(col)===l?" selected":"")+'">'+score+'</td>';
+    }).join("")+'</tr>').join("")+'</tbody></table>';
+}
+function create() {
+  const reporter=state.account?.startsWith("reporter");
+  document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
+    formHTML([1,3,2,4,5,6],{1:{reporting:reporter?state.profile.department:undefined,responding:3},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
+  if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
+  configureForm(async data=>{
+    if (!reporter) data[5]={anonymous:true};
+    tracking=await api("create",data);
+    current="receipt";render();
+  });
+}
+function receipt() {
+  document.querySelector("#page").innerHTML=heading(t("تم استلام البلاغ","Report submitted"),t("احتفظ برقم البلاغ للرجوع إليه.","Keep the reference for future use."))+'<section class="panel receipt"><code dir="ltr">'+esc(tracking.id)+'</code>'+
+    (tracking.token?'<p>'+t("البلاغ مجهول. احفظ المفتاح الآن لتتبّع الرد، إذ يُعرض هنا مرة واحدة فقط.","This report is anonymous. Save the tracking key now. It is displayed only here.")+'</p><code dir="ltr">'+esc(tracking.token)+'</code>':'')+
+    button(t("عرض البلاغ","Open report"),"open-receipt")+'</section>';
+  on("open-receipt","click",()=>openReport(tracking.id,tracking.token));
+}
+function track() {
+  document.querySelector("#page").innerHTML=heading(t("تتبّع بلاغ مجهول","Track anonymous report"),t("أدخل رقم البلاغ ومفتاح التتبّع.","Enter the report reference and private tracking key."))+
+    '<form id="tracking" class="panel"><label>'+t("رقم البلاغ","Report reference")+'<input id="ref" dir="ltr" required autocomplete="off"></label><label>'+t("مفتاح التتبّع","Tracking key")+'<input id="key" dir="ltr" required autocomplete="off" type="password"></label><button>'+t("فتح البلاغ","Open report")+'</button></form>';
+  on("tracking","submit",e=>{ e.preventDefault();return openReport(document.querySelector("#ref").value.trim().toUpperCase(),document.querySelector("#key").value.trim()); });
+}
+async function openReport(id,token) {
+  selected=await api("report",{id,token});
+  tracking={id,token}; current="detail"; render();
+}
+function remaining(due) {
+  const minutes=Math.max(0,Math.ceil((new Date(due)-Date.now())/60000));
+  const days=Math.floor(minutes/1440), hours=Math.floor((minutes%1440)/60);
+  return lang ? days+"d "+hours+"h "+minutes%60+"m" : days+" يوم "+hours+" ساعة "+minutes%60+" دقيقة";
+}
+function deadlineHTML(r) {
+  const names={receipt:t("استلام إدارة المخاطر","Risk Management receipt"),response:t("رد القسم المعني","Department response"),feedback:t("إرسال الرد للمُبلّغ","Feedback to reporter")};
+  const states={pending:t("قيد الانتظار","Pending"),met:t("ضمن المهلة","On time"),late:t("اكتمل متأخرًا","Completed late"),overdue:t("تجاوز المهلة","Overdue")};
+  return Object.entries(r.deadlines).map(([key,d])=>'<div class="sla"><span>'+names[key]+'</span><b>'+states[d.state]+'</b><small>'+dateTime(d.due)+ (d.state==="pending" ? " · "+remaining(d.due) : "")+'</small></div>').join("");
+}
+function sectionSummary(n,record,r) {
+  const values=schema.sections[n].fields.filter(f=>record?.[f.key]!==undefined).map(f=>{
+    const value=record[f.key];
+    const display=f.kind==="check" ? (value?t("نعم","Yes"):t("لا","No")) : f.kind==="multi" ? value.map(i=>tr(f.choices[i])).join("، ") : f.choices ? tr(f.choices[value]) : value;
+    return '<div><dt>'+tr(f.label)+'</dt><dd>'+esc(display||"—")+'</dd></div>';
+  }).join("");
+  let extra="";
+  if (n===5) extra='<div><dt>'+t("تاريخ البلاغ","Report date")+'</dt><dd>'+dateTime(r.created)+'</dd></div>';
+  if (n===11) extra='<div><dt>'+t("حالة الإغلاق","Closure status")+'</dt><dd>'+tr(stages[r.stage])+'</dd></div>'+deadlineHTML(r);
+  if (n===12 && record) extra=matrixHTML(String(record.impact),String(record.likelihood));
+  return '<section class="panel summary"><h2><b>'+n+'</b> '+tr(schema.sections[n].label)+'</h2><dl>'+values+'</dl>'+(!(values||extra)?'<p class="muted">—</p>':"")+extra+'</section>';
+}
+function workflow(r) {
+  const order=r.workflow===2 ? ["intake","assessment","review","response","closed"] : Object.keys(stages).filter(step=>step!=="intake");
+  const index=order.indexOf(r.stage);
+  const next={
+    intake:t("إدارة المخاطر","Risk Management"),
+    assessment:t("رئيس القسم","Department head"), review:t("إدارة المخاطر","Risk Management"),
+    response:t("القسم المعني بالرد","Responding department"), release:t("إدارة المخاطر","Risk Management"),
+    feedback:t("المُبلّغ والمدير المباشر، ثم إدارة المخاطر للإغلاق","Reporter and direct manager, then Risk Management for closure")
+  };
+  return '<section class="panel workflow"><h2>'+t("مسار البلاغ","Report workflow")+'</h2><ol>'+
+    order.map((step,i)=>'<li class="'+(i<index?"done":i===index?"current":"")+'"'+(i===index?' aria-current="step"':"")+'><b>'+(i<index?"✓":i+1)+'</b>'+tr(stages[step])+'</li>').join("")+
+    '</ol><p>'+ (r.actions.length?t("إجراء متاح لك","Your action is available"):r.stage!=="closed"?t("بانتظار ","Waiting for ")+next[r.stage]:t("اكتملت معالجة البلاغ","Report workflow complete"))+'</p></section>';
+}
+function detail() {
+  const r=selected;
+  const numbers=r.role==="risk"?Array.from({length:r.workflow===2?13:15},(_,i)=>i+1):Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
+  document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
+    '<p class="print-confidential">CONFIDENTIAL - Not part of Medical Record</p>'+workflow(r)+'<div class="controls">'+
+    button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
+    r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i)).join("")+'</div><div id="action-area"></div>'+
+    (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
+    '<div class="summaries">'+numbers.map(n=>sectionSummary(n,r.sections[n],r)).join("")+'</div>';
+  on("print","click",()=>window.print());
+  const save=async (action,data={})=>{
+    await api("action",{...tracking,action,...data});
+    state=await api("state"); await openReport(tracking.id,tracking.token);
+    notice(t("تم حفظ الإجراء.","Action saved."));
+  };
+  r.actions.forEach((action,i)=>on("action-"+i,"click",async ()=>{
+    activeAction=action;
+    const area=document.querySelector("#action-area");
+    if (!actionFields[action]) {
+      area.innerHTML='<div class="panel">'+button(t("تأكيد الإجراء","Confirm action"),"confirm")+'</div>';
+      on("confirm","click",()=>save(action));
+    } else {
+      const defaults={...r.sections};
+      if (action==="review" && r.sections["7"]?.medication) defaults[10]={category:[6],med_code:r.sections["7"].med_code};
+      const fields=r.workflow===2 && action==="assess" ? [7,8,9] :
+        r.workflow===2 && action==="review" ? [10,11,12] : actionFields[action];
+      const labels={
+        assess:t("اعتماد مراجعة القسم وإعادة البلاغ للمخاطر","Approve department review and return to Risk Management"),
+        review:t("استكمال البلاغ وإحالته لمنع التكرار","Complete risk review and refer for prevention"),
+        respond:t("اعتماد إجراءات منع التكرار وإظهار النتيجة","Confirm prevention actions and publish outcome")
+      };
+      const label=r.workflow===2 ? labels[action] || tr(actions[action]) : tr(actions[action]);
+      area.innerHTML=formHTML(fields,defaults,label);
+      configureForm(data=>save(action,data));
+    }
+    area.scrollIntoView({block:"start"});
+  }));
+}
+on("language","click",()=>{
+  const form=document.querySelector("#ovr-form");
+  const values=form ? [...form.querySelectorAll("[data-field]")].map(el=>({value:el.value,checked:el.checked})) : null;
+  const opened=activeAction;
+  const username=document.querySelector("#username")?.value;
+  const ref=document.querySelector("#ref")?.value, key=document.querySelector("#key")?.value;
+  lang=1-lang;localStorage.setItem("ovr-lang",lang?"en":"ar");render();
+  if (opened && current==="detail") document.querySelector("#action-"+selected.actions.indexOf(opened))?.click();
+  if (values) {
+    const controls=[...document.querySelectorAll("#ovr-form [data-field]")];
+    controls.forEach((el,i)=>{el.value=values[i].value;el.checked=values[i].checked;});
+    controls[0]?.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+  if (username !== undefined) document.querySelector("#username").value=username;
+  if (current==="track") {
+    document.querySelector("#ref").value=ref || "";
+    document.querySelector("#key").value=key || "";
+  }
+});
+(async ()=>{
+  try { schema=await api("schema");await refresh(); }
+  catch { app.textContent=t("تعذّر بدء النظام.","Could not initialize the system."); }
+})();
+setInterval(async ()=>{
+  try {
+    if (current==="home" && state?.account==="risk" && !document.activeElement?.closest("button, input, select, textarea")) await refresh();
+    if (current==="detail" && !activeAction && selected?.role==="risk") await openReport(tracking.id,tracking.token);
+  } catch { /* The next refresh can recover the dashboard. */ }
+},30000);
