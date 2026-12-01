@@ -252,6 +252,9 @@ const english = Object.fromEntries(`
 بيئة تطوير محلية · لا تستخدم بيانات حقيقية|Local test environment · Use synthetic data only
 `.trim().split('\n').map(line => line.split('|')));
 
+const pilotNames = document.querySelector('#pilot-name-translations');
+if (pilotNames) Object.assign(english, JSON.parse(pilotNames.textContent));
+
 function translateLabel(label) {
   const text = label.trim();
   if (english[text]) return label.replace(text, english[text]);
@@ -275,6 +278,15 @@ function translateLabel(label) {
       useEnglish = localStorage.getItem('mch-language') === 'en';
     }
   } catch {}
+  const switchLink = document.querySelector('[data-language-switch]');
+  if (switchLink) {
+    const target = useEnglish ? 'ar' : 'en';
+    const url = new URL(switchLink.href, location.href);
+    url.searchParams.set('lang', target);
+    switchLink.href = url.href;
+    switchLink.lang = target;
+    switchLink.textContent = useEnglish ? 'العربية' : 'English';
+  }
   if (useEnglish) {
     document.documentElement.lang = 'en';
     document.documentElement.dir = 'ltr';
@@ -283,7 +295,7 @@ function translateLabel(label) {
     while (walker.nextNode()) {
       const node = walker.currentNode;
       const parent = node.parentElement;
-      if (!parent || parent.closest('script,style,textarea,[data-language-toggle]')) continue;
+      if (!parent || parent.closest('script,style,textarea,[data-language-switch]')) continue;
       const translated = translateLabel(node.data);
       if (translated === node.data) continue;
       if (parent.tagName === 'OPTION' && !parent.hasAttribute('value')) parent.value = parent.value;
