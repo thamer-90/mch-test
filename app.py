@@ -1289,7 +1289,7 @@ def seed_test_accounts():
 
 
 def restore_thamer_login():
- migration = 'restore-thamer-login-20261201'
+ migration = 'restore-thamer-temporary-password-20261201'
  if DB.execute('SELECT 1 FROM pilot_migrations WHERE name=?',(migration,)).fetchone():
   return
  account = DB.execute("SELECT id,status FROM accounts WHERE lower(id)='thamer'").fetchone()
