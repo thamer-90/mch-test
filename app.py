@@ -1303,9 +1303,32 @@ def restore_thamer_login():
   DB.execute('INSERT INTO pilot_migrations VALUES (?)',(migration,))
  print(f'Thamer pilot password restored; account active: {account["status"] == "نشط"}',flush=True)
 
+def restore_remaining_pilot_logins():
+ migration = 'restore-five-pilot-logins-20261201'
+ if DB.execute('SELECT 1 FROM pilot_migrations WHERE name=?',(migration,)).fetchone():
+  return
+ targets = (('pilot-admin','ADMIN'),('pilot-lead','LEAD'),('pilot-his','HIS'),
+            ('pilot-it','IT'),('Turki','TURKI'))
+ passwords = [os.environ.get('MCH_PASSWORD_'+key,'') for _,key in targets]
+ if len(set(passwords)) != len(targets) or any(not re.fullmatch('[!-~]{16,128}',pw) for pw in passwords):
+  raise RuntimeError('Missing unique credentials for remaining pilot accounts.')
+ with DB:
+  for (username,_), password in zip(targets,passwords):
+   account = DB.execute('SELECT id,status FROM accounts WHERE lower(id)=lower(?)',(username,)).fetchone()
+   if not account or account['status'] != 'نشط':
+    raise RuntimeError(f'Pilot account not active: {username}')
+   salt = secrets.token_hex(16)
+   DB.execute('UPDATE accounts SET salt=?,password=? WHERE id=?',(salt,digest(password,salt),account['id']))
+   updated = DB.execute('SELECT salt,password FROM accounts WHERE id=?',(account['id'],)).fetchone()
+   if not hmac.compare_digest(digest(password,updated['salt']),updated['password']):
+    raise RuntimeError(f'Credential verification failed: {username}')
+  DB.execute('INSERT INTO pilot_migrations VALUES (?)',(migration,))
+ print('Five remaining pilot credentials verified against persistent database',flush=True)
+
 if __name__ == '__main__':
  seed_test_accounts()
  restore_thamer_login()
+ restore_remaining_pilot_logins()
  server = HTTPServer(('0.0.0.0',PORT),H)
  print(f'Listening on port {PORT}',flush=True)
  server.serve_forever()
