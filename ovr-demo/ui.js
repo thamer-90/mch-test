@@ -80,8 +80,8 @@ function render() {
   accountButton.onclick=()=>{current="account";render();};
   const navigation='<nav aria-label="'+t("التنقل","Navigation")+'">'+
     button(loggedIn?t("لوحة البلاغات","Reports"):t("تسجيل الدخول","Sign in"),"home",current==="home"?"nav-active":"outline")+
-    button(loggedIn?t("بلاغ جديد","New report"):t("بلاغ مجهول","Anonymous report"),"new",current==="new"?"nav-active":"outline")+
-    button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track",current==="track"?"nav-active":"outline")+'</nav>';
+    (loggedIn?button(t("بلاغ جديد","New report"),"new",current==="new"?"nav-active":"outline"):"")+
+    (loggedIn?button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track",current==="track"?"nav-active":"outline"):"")+'</nav>';
   app.innerHTML='<div class="demobar"><span>'+t("نسخة تجريبية · بيانات وهمية فقط","Demo · Synthetic data only")+'</span></div>'+
     '<div class="'+(loggedIn?"workspace":"guest-workspace")+'">'+
     (loggedIn?'<aside class="workspace-nav">'+navigation+button(t("خروج","Sign out"),"logout","outline")+'</aside>':
@@ -124,10 +124,7 @@ function login() {
     '<section class="access-intro"><div class="access-art" aria-hidden="true"><i></i><i></i><i></i></div><div class="access-copy"><h1>'+
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
     t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
-    '</p></div><div class="access-options">'+
-    button(t("إبلاغ مجهول","Report anonymously"),"guest-new","access-option")+
-    button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","access-option")+
-    '</div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
+    '</p></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)?" maxlength="24" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{8}" maxlength="8" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
@@ -157,8 +154,6 @@ function login() {
     directory.open=false;
     document.querySelector("#password").focus();
   });
-  on("guest-new","click",()=>{current="new";render();});
-  on("guest-track","click",()=>{current="track";render();});
   on("username","input",e=>{e.target.value=e.target.value.replace(/[^A-Za-z0-9-]/g,"");});
   on("password","input",e=>{e.target.value=e.target.value.replace(/[^0-9]/g,"");});
   on("login","submit",async e=>{
