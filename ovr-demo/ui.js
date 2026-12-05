@@ -7,14 +7,15 @@ const t = (ar, en) => lang ? en : ar;
 const tr = pair => pair[lang];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const field = (n,k) => schema.sections[n].fields.find(f => f.key === k);
-const actionFields = {assess:[7,8,9,12],review:[10,11],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
+const actionFields = {assess:[7,8,9,12],review:[10,11],release:[11],return:[16],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
 const stages = {
   intake:["مراجعة وتدقيق إدارة المخاطر","Risk Management intake"],
   assessment:["التقييم الأولي","Initial assessment"],review:["مراجعة المخاطر","Risk review"],
   response:["خطة منع التكرار","Prevention plan"],release:["إرسال الرد","Feedback release"],
-  feedback:["تأكيد مراجعة الرد","Feedback review"],closed:["مغلق","Closed"]
+  feedback:["تأكيد مراجعة الرد","Feedback review"],closed:["مغلق","Closed"],returned:["مسترجع","Returned"]
 };
 const actions = {
+  return:["إرجاع البلاغ للمُبلّغ","Return to reporter"],
   route:["إحالة لرئيس القسم بعد التدقيق","Refer to department head after screening"],
   receive:["تأكيد استلام البلاغ","Acknowledge receipt"],assess:["إرسال التقييم","Submit assessment"],
   review:["اعتماد التقييم وإحالة البلاغ","Approve and route"],respond:["إرسال خطة منع التكرار","Submit prevention plan"],
@@ -215,10 +216,11 @@ function overview() {
   const groups=[
     ["all",t("كل البلاغات","All reports"),reports],
     ["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(r=>r.actions.length)],
-    ["open",t("قيد المتابعة","In progress"),reports.filter(r=>r.stage!=="closed")],
+    ["open",t("قيد المتابعة","In progress"),reports.filter(r=>!["closed","returned"].includes(r.stage))],
     ["closed",t("المغلقة","Closed"),reports.filter(r=>r.stage==="closed")]
   ];
   if (state.stats) groups.push(["late",t("تجاوزت المهلة","Overdue"),flagged]);
+  groups.push(["returned",t("مسترجع","Returned"),reports.filter(r=>r.stage==="returned")]);
   const visible=groups.find(([key])=>key===reportFilter)?.[2] ?? reports;
   document.querySelector("#page").innerHTML=profile(state.account)+
     '<section class="panel inbox"><div class="inbox-head"><h2>'+t("البلاغات","Reports")+'</h2>'+button(t("＋ بلاغ جديد","＋ New report"),"inbox-new")+'</div>'+
@@ -281,14 +283,18 @@ function fieldHTML(n,f,v) {
       control='<div class="date-control">'+control+'<button type="button" class="outline" data-now="'+name+'">'+t("الآن","Now")+'</button></div>';
     }
   }
+  if (n===1 && ["reporting","responding","involved"].includes(f.key)) {
+    const search=esc(t("ابحث في "+tr(f.label),"Search "+tr(f.label)));
+    control='<input type="search" data-department-search aria-label="'+search+'" placeholder="'+search+'">'+control;
+  }
   return '<div class="field '+(["multi","area","check"].includes(f.kind)?"wide":"")+'" data-wrap="'+name+'">'+(f.kind!=="check" ? '<span>'+label+(f.required?' <b class="required">*</b>':'')+'</span>' : '')+control+'</div>';
 }
 function filters() {
-  return '<div class="quick wide"><button type="button" data-filter="all">'+t("الكل","All")+'</button><button type="button" data-filter="10">'+t("الولادة","Labor & delivery")+'</button><button type="button" data-filter="peds">'+t("الأطفال وحديثو الولادة","Pediatrics & neonates")+'</button><button type="button" data-filter="6">'+t("الأدوية","Medication")+'</button><button type="button" data-filter="8">'+t("السقوط","Falls")+'</button><button type="button" data-filter="28">'+t("هوية المريض أو المولود","Patient / newborn ID")+'</button></div>';
+  return '<div class="quick wide"><button type="button" data-filter="all">'+t("الكل","All")+'</button><button type="button" data-filter="10">'+t("الولادة","Labor & delivery")+'</button><button type="button" data-filter="6">'+t("الأدوية","Medication")+'</button><button type="button" data-filter="8">'+t("السقوط","Falls")+'</button><button type="button" data-filter="28">'+t("هوية المريض أو المولود","Patient / newborn ID")+'</button></div>';
 }
 function formHTML(numbers, values, label) {
   return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend><b>'+n+'</b> '+tr(schema.sections[n].label)+'</legend><div class="fields">'+
-    (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
+    (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
     (n===12?'<div class="wide" id="matrix"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
 function configureForm(submit) {
@@ -297,11 +303,10 @@ function configureForm(submit) {
   const section=n=>form.querySelector('[data-section="'+n+'"]');
   const show=(el,visible)=>{if (el) el.hidden=!visible;};
   const sync=()=>{
-    const val=(n,k)=>wrap(n,k)?.querySelector("input,select,textarea");
+    const val=(n,k)=>wrap(n,k)?.querySelector("[data-field]");
     if (section(2)) show(section(2),["0","1"].includes(val(3,"type").value));
-    for (const k of ["name","mobile","email","title"]) show(wrap(5,k),!val(5,"anonymous")?.checked);
-    if (selected?.sections["5"]?.anonymous) for (const k of ["name","title","badge","signature"]) show(wrap(14,k),false);
     for (const k of ["injury_types","harm"]) show(wrap(7,k),val(7,"injury")?.value==="0");
+    show(wrap(11,"closed"),false);
     show(wrap(7,"med_code"),val(7,"medication")?.checked);
     show(wrap(10,"med_code"),wrap(10,"category")?.querySelector('input[value="6"]')?.checked);
     const count=wrap(9,"factors")?.querySelectorAll("input:checked").length;
@@ -309,7 +314,7 @@ function configureForm(submit) {
     for (const el of form.querySelectorAll("[data-field]")) {
       const [n,k]=el.dataset.field.split(".");
       const f=field(n,k);
-      if (f.kind!=="multi" && f.kind!=="check") el.required=!wrap(n,k).hidden && !section(n).hidden && (f.required || (k==="comments" && val(n,"satisfied")?.value==="1"));
+      if (f.kind!=="multi" && f.kind!=="check") el.required=!wrap(n,k).hidden && !section(n).hidden && (f.required || (activeAction==="release" && n==="11" && k==="reply") || (k==="comments" && val(n,"satisfied")?.value==="1"));
     }
     const matrix=document.querySelector("#matrix");
     if (matrix) {
@@ -322,6 +327,14 @@ function configureForm(submit) {
     input.value=new Date(Date.now()+3*60*60*1000).toISOString().slice(0,16);
     sync();
   }));
+  form.querySelectorAll("[data-department-search]").forEach(search=>search.addEventListener("input",()=>{
+    const query=search.value.trim().toLowerCase();
+    const container=search.closest("[data-wrap]");
+    for (const option of container.querySelectorAll("option, [data-option]")) {
+      const selected=option.selected || option.querySelector("input")?.checked || option.value==="";
+      option.hidden=!selected && !option.textContent.toLowerCase().includes(query);
+    }
+  }));
   form.addEventListener("change",sync);
   form.addEventListener("input",e=>{
     if(e.target.matches('input[inputmode="numeric"]')) e.target.value=e.target.value.replace(/[^0-9]/g,"");
@@ -332,7 +345,7 @@ function configureForm(submit) {
     wrap(10,"category").querySelectorAll("[data-option]").forEach(el=>{
       el.hidden=!["all","peds"].includes(filter) && el.dataset.option!==filter && !el.querySelector("input").checked;
     });
-    if (filter==="peds") wrap(10,"audience").scrollIntoView({block:"nearest"});
+
   }));
   sync();
   form.addEventListener("submit",async e=>{
@@ -358,10 +371,10 @@ function matrixHTML(i,l) {
 function create() {
   const reporter=state.account?.startsWith("reporter");
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
-    formHTML([1,3,2,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
+    formHTML([3,2,1,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
   configureForm(async data=>{
-    if (!reporter) data[5]={anonymous:true};
+    if (!reporter) data[5]={...data[5],anonymous:true};
     tracking=await api("create",data);
     current="receipt";render();
   });
@@ -404,7 +417,8 @@ function sectionSummary(n,record,r) {
   return '<section class="panel summary"><h2><b>'+n+'</b> '+tr(schema.sections[n].label)+'</h2><dl>'+values+'</dl>'+(!(values||extra)?'<p class="muted">—</p>':"")+extra+'</section>';
 }
 function workflow(r) {
-  const order=r.workflow===2 ? ["intake","assessment","review","response","closed"] : Object.keys(stages).filter(step=>step!=="intake");
+  const order=r.workflow===2 ? ["intake","assessment","review","response","release","feedback","closed"] : Object.keys(stages).filter(step=>!["intake","returned"].includes(step));
+  if (r.stage==="returned") return "";
   const index=order.indexOf(r.stage);
   const responsibleDepartment=r.sections["1"]?.[r.stage==="response"?"responding":"reporting"];
   const department=field(1,"reporting").choices[responsibleDepartment];
@@ -425,7 +439,7 @@ function workflow(r) {
 }
 function detail() {
   const r=selected;
-  const numbers=r.role==="risk"?Array.from({length:r.workflow===2?13:15},(_,i)=>i+1):Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
+  const numbers=r.role==="risk"?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
   document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
     '<p class="print-confidential">CONFIDENTIAL - Not part of Medical Record</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
@@ -441,18 +455,17 @@ function detail() {
   r.actions.forEach((action,i)=>on("action-"+i,"click",async ()=>{
     activeAction=action;
     const area=document.querySelector("#action-area");
-    if (!actionFields[action]) {
+    if (!actionFields[action] || (r.workflow===2 && action==="close") || (r.workflow!==2 && action==="release")) {
       area.innerHTML='<div class="panel">'+button(t("تأكيد الإجراء","Confirm action"),"confirm")+'</div>';
       on("confirm","click",()=>save(action));
     } else {
       const defaults={...r.sections};
       if (action==="review" && r.sections["7"]?.medication) defaults[10]={category:[6],med_code:r.sections["7"].med_code};
-      const fields=r.workflow===2 && action==="assess" ? [7,8,9] :
-        r.workflow===2 && action==="review" ? [10,11,12] : actionFields[action];
+      const fields=r.workflow===2 && action==="review" ? [10,11,12] : actionFields[action];
       const labels={
         assess:t("اعتماد مراجعة القسم وإعادة البلاغ للمخاطر","Approve department review and return to Risk Management"),
         review:t("استكمال البلاغ وإحالته لمنع التكرار","Complete risk review and refer for prevention"),
-        respond:t("اعتماد إجراءات منع التكرار وإظهار النتيجة","Confirm prevention actions and publish outcome")
+        respond:t("اعتماد خطة منع التكرار وإرسالها لإدارة المخاطر","Confirm prevention plan and send to Risk Management")
       };
       const label=r.workflow===2 ? labels[action] || tr(actions[action]) : tr(actions[action]);
       area.innerHTML=formHTML(fields,defaults,label);
