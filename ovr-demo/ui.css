@@ -176,3 +176,12 @@ textarea{min-height:100px;resize:vertical}
 .department-menu p{margin:.5rem 0 0;color:var(--muted)}
 @media(max-width:780px){.draft-sidebar{position:static;margin-bottom:.75rem}.cancel-draft{width:auto}}
 @media print{.draft-sidebar{display:none!important}}
+
+.header-actions{position:relative}
+.account-menu{position:absolute;z-index:10;inset-inline-end:0;top:100%;margin-top:.4rem;min-width:175px;display:grid;gap:.35rem;padding:.45rem;background:white;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 24px #132d4020}
+.account-menu button{text-align:start;white-space:nowrap}
+.date-control{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end}
+.date-control label{display:grid;gap:.25rem;min-width:0}
+.date-control input{min-width:0}
+.department-options input[type=radio]{width:auto;min-height:0;flex:none;accent-color:var(--brand)}
+@media(max-width:570px){.date-control{grid-template-columns:repeat(2,minmax(0,1fr))}.date-control button{justify-self:start}}
