@@ -253,7 +253,7 @@ def actions_for(row, s, role, timeline):
             if action == "close" and not all(key in s for key in ("14", "15")):
                 continue
             available.append(action)
-        if role == "risk" and stage != "closed":
+        if role == "risk" and stage == "intake":
             available.append("return")
         return available
     allowed = [action for action, (stage, actor, fields, _) in ACTIONS.items()
@@ -264,7 +264,7 @@ def actions_for(row, s, role, timeline):
                and (action != "review" or "receive" in timeline)]
     if role == "risk" and "receive" not in timeline and row["stage"] != "closed":
         allowed.insert(0, "receive")
-    if role == "risk" and row["stage"] != "closed":
+    if role == "risk" and row["stage"] == "assessment" and "assess" not in timeline:
         allowed.append("return")
     return allowed
 
