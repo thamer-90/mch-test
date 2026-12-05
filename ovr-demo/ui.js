@@ -84,7 +84,7 @@ function render() {
   accountButton.setAttribute("aria-expanded","false");
   accountButton.setAttribute("aria-controls","account-menu");
   accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+
-    button(t("فتح حسابي","Open my account"),"open-account","outline")+
+    button(t("حسابي","My account"),"open-account","outline")+
     button(t("تسجيل الخروج","Sign out"),"quick-logout","outline")+'</div>');
   const accountMenu=document.querySelector("#account-menu");
   const allowLeave=()=>current!=="new" || window.confirm(t("مغادرة البلاغ دون حفظ المسودة؟","Leave without saving this draft?"));
