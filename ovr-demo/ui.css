@@ -236,3 +236,58 @@ textarea{min-height:100px;resize:vertical}
 .work-email-control input{border-radius:10px 0 0 10px}
 .work-email-control select{width:auto;border-left:0;border-radius:0 10px 10px 0}
 .work-email-control :focus-visible{z-index:1}
+
+@media screen {
+  :root{--canvas:#f3f7f8;--line:#dbe6ea;--navy:#12354b}
+  body > header{box-shadow:0 2px 16px #132d4009}
+  .header-inner{min-height:104px}
+  .header-actions{gap:.65rem}
+  .guest-workspace,.workspace{margin-block-start:clamp(1rem,3vw,2.4rem)}
+  .access-layout{align-items:stretch;gap:clamp(1rem,3vw,2rem)}
+  .access-intro{
+    min-height:410px;
+    background:radial-gradient(ellipse at 85% 4%,#287b79 0%,transparent 56%),linear-gradient(145deg,#102e43,#164b58);
+    box-shadow:0 16px 36px #12354b26
+  }
+  .access-copy h1{max-width:23ch;text-wrap:balance}
+  .access-card{box-shadow:0 12px 36px #12354b0c}
+  .access-card label{font-weight:600}
+  .access-card button[type=submit]{min-height:46px}
+  .registration{max-width:520px}
+  .work-email-control select{background:#eaf4f1;color:#145d53;font-weight:650}
+  .profile,.page-title{
+    background:linear-gradient(115deg,#12354b,#195b63);
+    box-shadow:0 10px 26px #12354b16
+  }
+  .panel{box-shadow:0 4px 16px #12354b07}
+  .inbox{padding:clamp(.95rem,2.5vw,1.65rem)}
+  .inbox-head{padding-block-end:.95rem;border-bottom:1px solid var(--line)}
+  .report-filters{margin-block:1rem}
+  .report-filters button[aria-pressed=true]{box-shadow:inset 0 -2px 0 #258473}
+  .report-row{padding:.7rem .9rem;min-height:58px}
+  .report-row:hover{border-color:#8ebbb2}
+  .empty-state{min-height:148px;display:grid;justify-items:center;align-content:center;background:#f7fafb;border:1px dashed #cbdde3;border-radius:12px}
+  .summary h2{padding-block-end:.55rem;border-bottom:1px solid var(--line)}
+  .workflow ol{gap:.55rem}
+  .workflow li{padding:.62rem;min-height:54px}
+  .workflow .current{box-shadow:inset 0 0 0 1px #74aa9d}
+  .workflow .current b{background:#14675c;color:white;border-radius:6px}
+  .fields{row-gap:1.2rem}
+  input:not([type=checkbox],[type=radio]):focus,select:focus,textarea:focus{border-color:#348a80;background:#fff}
+  body > footer{border-top:1px solid var(--line);margin-block-start:2rem;padding-block:1.15rem}
+  @media(max-width:780px){.access-intro{min-height:225px}}
+  @media(max-width:570px){
+    .header-inner{min-height:86px}
+    .brand{gap:.45rem}
+    .brand img{width:63px;height:64px}
+    .header-actions{gap:.3rem}
+    .header-actions > button{padding-inline:.5rem}
+    .inbox-head{align-items:flex-start;flex-direction:column}
+    .inbox-actions{width:100%}
+    .inbox-actions button{flex:1}
+    .work-email-control select{max-width:150px}
+  }
+  @media(prefers-reduced-motion:no-preference){
+    button:not(:disabled){transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease}
+  }
+}
