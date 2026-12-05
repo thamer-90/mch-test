@@ -121,6 +121,11 @@ def connect():
 def init():
     with closing(connect()) as db, db:
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS report_sequence (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                last_number INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO report_sequence VALUES (1, 0);
             CREATE TABLE IF NOT EXISTS reports (
                 id TEXT PRIMARY KEY, owner TEXT, token TEXT, sections TEXT NOT NULL,
                 stage TEXT NOT NULL, timeline TEXT NOT NULL
@@ -426,7 +431,13 @@ class Handler(BaseHTTPRequestHandler):
             first = s["1"]
             if first["discovery"] < first["date"] or datetime.fromisoformat(first["discovery"]).replace(tzinfo=LOCAL) > now():
                 raise Invalid("dates")
-            identifier = "OVR-" + secrets.token_hex(6).upper()
+            while True:
+                number = db.execute(
+                    "UPDATE report_sequence SET last_number = last_number + 1 WHERE singleton = 1 RETURNING last_number"
+                ).fetchone()[0]
+                identifier = f"OVR-{number:04d}"
+                if not db.execute("SELECT 1 FROM reports WHERE id = ?", (identifier,)).fetchone():
+                    break
             token = secrets.token_urlsafe(32) if anonymous else None
             db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account.split("-")[0] == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
