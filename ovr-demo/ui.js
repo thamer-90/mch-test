@@ -78,22 +78,24 @@ function render() {
   const accountButton=document.querySelector("#account-page");
   accountButton.hidden=!loggedIn;
   accountButton.textContent=t("حسابي","My account");
-  accountButton.onclick=()=>{current="account";render();};
-  const navigation='<nav aria-label="'+t("التنقل","Navigation")+'">'+
-    button(loggedIn?t("لوحة البلاغات","Reports"):t("تسجيل الدخول","Sign in"),"home",current==="home"?"nav-active":"outline")+
-    (loggedIn?button(t("بلاغ جديد","New report"),"new",current==="new"?"nav-active":"outline"):"")+
-    (loggedIn?button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track",current==="track"?"nav-active":"outline"):"")+'</nav>';
+  accountButton.onclick=()=>{if(current!=="new"){current="account";render();}};
+  accountButton.disabled=current==="new";
+  const isDraft=loggedIn && current==="new";
+  const side=isDraft?'<aside class="draft-sidebar">'+button(t("إلغاء البلاغ","Cancel report"),"cancel-draft","cancel-draft")+'</aside>':"";
+  const back=current!=="home" && !isDraft ? '<div class="controls">'+
+    button(loggedIn?t("العودة للرئيسية","Back to dashboard"):t("تسجيل الدخول","Sign in"),"home","outline")+'</div>':"";
   app.innerHTML='<div class="demobar"><span>'+t("نسخة تجريبية · بيانات وهمية فقط","Demo · Synthetic data only")+'</span></div>'+
-    '<div class="'+(loggedIn?"workspace":"guest-workspace")+'">'+
-    (loggedIn?'<aside class="workspace-nav">'+navigation+button(t("خروج","Sign out"),"logout","outline")+'</aside>':
-      current!=="home"?navigation:"")+
-    '<div class="workspace-body"><div id="notice" role="status"></div><div id="page"></div></div></div>';
+    '<div class="'+(isDraft?"workspace":"guest-workspace")+'">'+side+
+    '<div class="workspace-body">'+back+'<div id="notice" role="status"></div><div id="page"></div></div></div>';
+  on("cancel-draft","click",()=>{
+    if (!window.confirm(t("إلغاء البلاغ الجديد؟ لن تُحفظ البيانات المدخلة.","Cancel this new report? Entered information will not be saved."))) return;
+    current="home";selected=null;tracking=null;render();
+  });
   on("logout","click",async ()=>{
     await api("logout",{});
     tracking=null; selected=null; reportFilter="all"; current="home"; await refresh();
   });
   on("home","click",()=>{ current="home"; selected=null; tracking=null; render(); });
-  on("new","click",()=>{ current="new"; render(); });
   on("track","click",()=>{ current="track"; render(); });
   if (current === "detail") detail();
   else if (current === "new") create();
@@ -172,7 +174,8 @@ function myAccount() {
   document.querySelector("#page").innerHTML=heading(t("حسابي","My account"),roleLabel(state.account))+
     '<section class="panel account-details"><dl><div><dt>'+t("الاسم","Name")+'</dt><dd>'+esc(tr(profile.names))+
     '</dd></div><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><code dir="ltr">'+esc(profile.username)+
-    '</code></dd></div><div><dt>'+t("الدور والقسم","Role and department")+'</dt><dd>'+esc(roleLabel(state.account))+'</dd></div></dl></section>';
+    '</code></dd></div><div><dt>'+t("الدور والقسم","Role and department")+'</dt><dd>'+esc(roleLabel(state.account))+'</dd></div></dl><div class="controls account-controls">'+
+    button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>';
 }
 function register() {
   const departments=field(1,"reporting").choices;
@@ -223,7 +226,8 @@ function overview() {
   groups.push(["returned",t("مسترجع","Returned"),reports.filter(r=>r.stage==="returned")]);
   const visible=groups.find(([key])=>key===reportFilter)?.[2] ?? reports;
   document.querySelector("#page").innerHTML=profile(state.account)+
-    '<section class="panel inbox"><div class="inbox-head"><h2>'+t("البلاغات","Reports")+'</h2>'+button(t("＋ بلاغ جديد","＋ New report"),"inbox-new")+'</div>'+
+    '<section class="panel inbox"><div class="inbox-head"><h2>'+t("البلاغات","Reports")+'</h2>'+'<div class="inbox-actions">'+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track","outline")+
+    button(t("＋ بلاغ جديد","＋ New report"),"inbox-new")+'</div></div>'+
     '<div class="report-filters" role="group" aria-label="'+t("تصفية البلاغات","Filter reports")+'">'+groups.map(([key,label,items])=>
       '<button type="button" id="filter-'+key+'" aria-pressed="'+(key===reportFilter)+'"><span>'+label+'</span><strong>'+items.length+'</strong></button>'
     ).join("")+'</div>'+
@@ -250,6 +254,7 @@ function collect(form) {
     const [n,k] = el.dataset.field.split(".");
     data[n] ??= {};
     const f=field(n,k);
+    if (el.type==="radio" && !el.checked) continue;
     if (f.kind==="multi") {
       data[n][k] ??= [];
       if (el.checked) data[n][k].push(Number(el.value));
@@ -263,7 +268,16 @@ function fieldHTML(n,f,v) {
   const label=esc(tr(f.label));
   const attr=' data-field="'+name+'"';
   let control;
-  if (f.kind==="multi" || f.kind==="check") {
+  if (n===1 && ["reporting","responding","involved"].includes(f.key)) {
+    const multi=f.kind==="multi";
+    const search=esc(t("ابحث في الأقسام","Search departments"));
+    control='<details class="department-picker"><summary aria-label="'+label+'"><span data-department-caption></span></summary>'+
+      '<div class="department-menu"><input type="search" data-department-search aria-label="'+search+'" placeholder="'+search+'">'+
+      '<div class="department-options">'+f.choices.map((pair,i)=>'<label data-department-option><input'+attr+
+      ' name="'+name+'" type="'+(multi?"checkbox":"radio")+'" value="'+i+'"'+
+      ((multi?(v||[]).includes(i):v===i)?' checked':'')+'><span>'+esc(tr(pair))+'</span></label>').join("")+
+      '</div><p data-department-empty hidden>'+t("لا توجد أقسام مطابقة","No matching departments")+'</p></div></details>';
+  } else if (f.kind==="multi" || f.kind==="check") {
     const list=f.kind==="multi" ? f.choices : [f.label];
     control='<div class="options">'+list.map((p,i)=>'<label data-option="'+i+'"><input type="checkbox"'+attr+' value="'+i+'"'+ ((f.kind==="check" ? v===true : (v||[]).includes(i)) ? " checked" : "")+'> '+esc(tr(p))+'</label>').join("")+'</div>';
   } else if (f.kind==="select") {
@@ -282,10 +296,6 @@ function fieldHTML(n,f,v) {
     if (f.kind==="datetime-local") {
       control='<div class="date-control">'+control+'<button type="button" class="outline" data-now="'+name+'">'+t("الآن","Now")+'</button></div>';
     }
-  }
-  if (n===1 && ["reporting","responding","involved"].includes(f.key)) {
-    const search=esc(t("ابحث في "+tr(f.label),"Search "+tr(f.label)));
-    control='<input type="search" data-department-search aria-label="'+search+'" placeholder="'+search+'">'+control;
   }
   return '<div class="field '+(["multi","area","check"].includes(f.kind)?"wide":"")+'" data-wrap="'+name+'">'+(f.kind!=="check" ? '<span>'+label+(f.required?' <b class="required">*</b>':'')+'</span>' : '')+control+'</div>';
 }
@@ -327,14 +337,37 @@ function configureForm(submit) {
     input.value=new Date(Date.now()+3*60*60*1000).toISOString().slice(0,16);
     sync();
   }));
-  form.querySelectorAll("[data-department-search]").forEach(search=>search.addEventListener("input",()=>{
-    const query=search.value.trim().toLowerCase();
-    const container=search.closest("[data-wrap]");
-    for (const option of container.querySelectorAll("option, [data-option]")) {
-      const selected=option.selected || option.querySelector("input")?.checked || option.value==="";
-      option.hidden=!selected && !option.textContent.toLowerCase().includes(query);
-    }
-  }));
+  for (const picker of form.querySelectorAll(".department-picker")) {
+    const search=picker.querySelector("[data-department-search]");
+    const caption=picker.querySelector("[data-department-caption]");
+    const options=[...picker.querySelectorAll("[data-department-option]")];
+    const updateCaption=()=>{
+      const names=options.filter(option=>option.querySelector("input").checked).map(option=>option.querySelector("span").textContent);
+      caption.textContent=names.join(t("، ",", "))||t("اختر القسم","Select department");
+    };
+    const filter=()=>{
+      const query=search.value.trim().toLowerCase();
+      let count=0;
+      for (const option of options) {
+        option.hidden=!option.textContent.toLowerCase().includes(query);
+        if (!option.hidden) count++;
+      }
+      picker.querySelector("[data-department-empty]").hidden=Boolean(count);
+    };
+    search.addEventListener("input",filter);
+    search.addEventListener("keydown",e=>{if(e.key==="Enter")e.preventDefault();});
+    picker.addEventListener("toggle",()=>{if(picker.open)search.focus();else {search.value="";filter();}});
+    picker.addEventListener("change",e=>{
+      updateCaption();
+      if (e.target.type==="radio") {picker.open=false;picker.querySelector("summary").focus();}
+    });
+    for (const option of options) option.querySelector("input").addEventListener("invalid",()=>{
+      picker.open=true;
+      search.value="";
+      filter();
+    });
+    updateCaption();
+  }
   form.addEventListener("change",sync);
   form.addEventListener("input",e=>{
     if(e.target.matches('input[inputmode="numeric"]')) e.target.value=e.target.value.replace(/[^0-9]/g,"");
@@ -371,7 +404,7 @@ function matrixHTML(i,l) {
 function create() {
   const reporter=state.account?.startsWith("reporter");
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
-    formHTML([3,2,1,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
+    formHTML([1,2,3,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
   configureForm(async data=>{
     if (!reporter) data[5]={...data[5],anonymous:true};
@@ -486,6 +519,7 @@ on("language","click",()=>{
     const controls=[...document.querySelectorAll("#ovr-form [data-field]")];
     controls.forEach((el,i)=>{el.value=values[i].value;el.checked=values[i].checked;});
     controls[0]?.dispatchEvent(new Event("change",{bubbles:true}));
+    document.querySelectorAll(".department-picker").forEach(picker=>picker.dispatchEvent(new Event("change",{bubbles:true})));
   }
   if (username !== undefined) document.querySelector("#username").value=username;
   if (current==="track") {
