@@ -118,6 +118,10 @@ def connect():
     return db
 
 
+EMAIL_DOMAINS = ('hcc.med.sa', 'moh.gov.sa')
+USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
+
+
 def init():
     with closing(connect()) as db, db:
         db.executescript("""
@@ -141,6 +145,14 @@ def init():
                 id INTEGER PRIMARY KEY, report TEXT, action TEXT, actor TEXT, at TEXT
             );
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(demo_accounts)")}
+        for column in ("email", "password_hash"):
+            if column not in columns:
+                db.execute(f"ALTER TABLE demo_accounts ADD COLUMN {column} TEXT")
+
+
+def password_hash(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600_000).hex()
 
 
 def digest(token):
@@ -331,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
             file, content = STATIC[self.path]
             return self.send((ROOT / file).read_bytes(), content=content)
         if self.path == "/api/schema":
-            return self.send(dict(sections=SECTIONS, roles=ROLES, usernames=USERNAMES, names=ACCOUNT_NAMES))
+            return self.send(dict(sections=SECTIONS, roles=ROLES, usernames=USERNAMES, names=ACCOUNT_NAMES, email_domains=EMAIL_DOMAINS))
         self.dispatch({})
 
     def do_POST(self):
@@ -360,22 +372,36 @@ class Handler(BaseHTTPRequestHandler):
                     account = None
                     if self.path != "/api/logout":
                         username, password = payload.get("username"), payload.get("password")
-                        if not isinstance(username, str) or len(username) > 24 or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?", username):
+                        if not isinstance(username, str) or len(username) > 64 or not re.fullmatch(USERNAME_PATTERN, username):
+                            raise Invalid("credentials")
+                        if not isinstance(password, str) or len(password) > 128:
                             raise Invalid("credentials")
                         username = username.lower()
-                        if password != "12345678":
-                            raise Invalid("credentials")
-                        saved = db.execute("SELECT account FROM demo_accounts WHERE username=?", (username,)).fetchone()
+                        saved = db.execute("SELECT account,password_hash FROM demo_accounts WHERE username=?", (username,)).fetchone()
                         account = USERNAMES.get(username) or (saved["account"] if saved else None)
                         if self.path == "/api/register":
                             if account:
                                 raise Invalid("username_taken")
+                            domain = payload.get("domain")
+                            if domain not in EMAIL_DOMAINS:
+                                raise Invalid("email_domain")
+                            if len(password) < 8 or password == "12345678":
+                                raise Invalid("password_policy")
                             name, department = payload.get("name"), payload.get("department")
                             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or not 0 <= department < len(DEPARTMENT_CODES):
                                 raise Invalid("invalid")
                             account = "reporter-demo_" + secrets.token_hex(12)
-                            db.execute("INSERT INTO demo_accounts VALUES (?,?,?,?)", (username,account,name.strip(),department))
-                        if not account:
+                            salt = secrets.token_hex(16)
+                            stored = salt + ":" + password_hash(password, salt)
+                            db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash) VALUES (?,?,?,?,?,?)",
+                                       (username,account,name.strip(),department,username+"@"+domain,stored))
+                        elif not account:
+                            raise Invalid("credentials")
+                        elif saved and saved["password_hash"]:
+                            salt, expected = saved["password_hash"].split(":")
+                            if not secrets.compare_digest(password_hash(password, salt), expected):
+                                raise Invalid("credentials")
+                        elif password != "12345678":
                             raise Invalid("credentials")
                     if session:
                         db.execute("DELETE FROM sessions WHERE id=?", (digest(session_id[1]),))
@@ -404,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
         if account:
             username = registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account)
             names = [registered["display_name"]]*2 if registered else ACCOUNT_NAMES[account]
-            profile = dict(username=username, names=names, department=department)
+            profile = dict(username=username, names=names, department=department, email=registered["email"] if registered else None)
         if self.command == "GET" and self.path == "/api/state":
             rows = db.execute("SELECT * FROM reports ORDER BY rowid DESC").fetchall() if account else []
             reports = []
