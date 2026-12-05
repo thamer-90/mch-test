@@ -62,7 +62,7 @@ function notice(message, error=false) {
 function heading(title, subtitle) {
   return '<div class="page-title"><h1>' + title + '</h1><p>' + subtitle + '</p></div>';
 }
-const facilityLabel = () => t("تجمع حائل الصحي - الولادة والاطفال", "Hail Health Cluster - Maternity and Children's Hospital");
+const facilityLabel = () => t("تجمع حائل الصحي - مستشفى الولادة والأطفال", "Hail Health Cluster - Maternity and Children's Hospital");
 function refreshHeader() {
   document.querySelector("#facility-footer").textContent = facilityLabel();
   document.documentElement.lang = lang ? "en" : "ar";
