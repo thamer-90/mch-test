@@ -24,6 +24,8 @@ const actions = {
   "manager-feedback":["إرسال مراجعة المدير","Submit manager feedback"],close:["إغلاق البلاغ","Close report"]
 };
 const errors = {
+  email_domain:["اختر نطاق البريد الوظيفي.","Select a work email domain."],
+  password_policy:["اختر كلمة مرور من 8 خانات على الأقل، مختلفة عن كلمة المرور التجريبية.","Choose a password of at least 8 characters, different from the demo password."],
   username_taken:["اسم المستخدم مستخدم بالفعل.","That username is already taken."],
   credentials:["اسم المستخدم أو كلمة المرور غير صحيحة.","Incorrect username or password."],
   digits:["استخدم الأرقام الإنجليزية من 0 إلى 9 في الحقول الرقمية.","Use the digits 0–9 in numeric fields."],
@@ -142,8 +144,8 @@ function login() {
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
     t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
     '</p></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
-    '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)?" maxlength="24" required></label>'+
-    '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{8}" maxlength="8" required></label>'+
+    '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
+    '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
     '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+
     button(t("إنشاء حساب","Create account"),"register","outline register-link")+'</section></div>';
@@ -154,8 +156,7 @@ function login() {
     input.type=reveal?"text":"password";
     e.currentTarget.textContent=reveal?t("إخفاء","Hide"):t("إظهار","Show");
   });
-  on("username","input",e=>{e.target.value=e.target.value.replace(/[^A-Za-z0-9-]/g,"");});
-  on("password","input",e=>{e.target.value=e.target.value.replace(/[^0-9]/g,"");});
+  on("username","input",e=>{e.target.value=e.target.value.replace(/[^A-Za-z0-9._+\-]/g,"");});
   on("login","submit",async e=>{
     e.preventDefault();
     const submit=e.target.querySelector("button");
@@ -178,10 +179,13 @@ function register() {
   const departments=field(1,"reporting").choices;
   document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب","Create an account")+'</h2><form id="register-form">'+
     '<label>'+t("اسم العرض","Display name")+'<input name="name" maxlength="60" required></label>'+
-    '<label>'+t("اسم المستخدم","Username")+'<input name="username" dir="ltr" maxlength="24" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)?" autocomplete="username" required></label>'+
+    '<label>'+t("البريد الوظيفي","Work email")+'<input name="username" dir="ltr" maxlength="64" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" autocomplete="username" autocapitalize="none" placeholder="'+t("الجزء قبل @","Part before @")+'" required></label>'+
+    '<label>'+t("نطاق البريد","Email domain")+'<select name="domain" dir="ltr" required><option value="">'+t("اختر النطاق","Select domain")+'</option>'+
+    schema.email_domains.map(domain=>'<option value="'+esc(domain)+'">@'+esc(domain)+'</option>').join("")+'</select></label>'+
+    '<p class="muted">'+t("تسجل الدخول بالجزء اللي قبل @ فقط.","Sign in using only the part before @.")+'</p>'+
     '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
     departments.map((dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>').join("")+'</select></label>'+
-    '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></label>'+
+    '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>'+
     '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
   on("register-form","submit",async e=>{
     e.preventDefault();
@@ -189,7 +193,7 @@ function register() {
     const submit=e.target.querySelector('button[type="submit"]');
     submit.disabled=true;
     try {
-      await api("register",{name:values.get("name"),username:values.get("username"),department:Number(values.get("department")),password:values.get("password")});
+      await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),department:Number(values.get("department")),password:values.get("password")});
       current="home";
       await refresh();
     } finally { submit.disabled=false; }
@@ -421,7 +425,7 @@ function matrixHTML(i,l) {
 function create() {
   const reporter=state.account?.startsWith("reporter");
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
-    formHTML([1,2,3,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter}},t("إرسال البلاغ","Submit report"));
+    formHTML([1,2,3,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter,email:state.profile?.email||undefined}},t("إرسال البلاغ","Submit report"));
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
   configureForm(async data=>{
     if (!reporter) data[5]={...data[5],anonymous:true};
