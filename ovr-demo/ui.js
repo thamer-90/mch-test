@@ -78,8 +78,20 @@ function render() {
   const accountButton=document.querySelector("#account-page");
   accountButton.hidden=!loggedIn;
   accountButton.textContent=t("حسابي","My account");
-  accountButton.onclick=()=>{if(current!=="new"){current="account";render();}};
-  accountButton.disabled=current==="new";
+  document.querySelector("#account-menu")?.remove();
+  accountButton.setAttribute("aria-expanded","false");
+  accountButton.setAttribute("aria-controls","account-menu");
+  accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+
+    button(t("فتح حسابي","Open my account"),"open-account","outline")+
+    button(t("تسجيل الخروج","Sign out"),"quick-logout","outline")+'</div>');
+  const accountMenu=document.querySelector("#account-menu");
+  const allowLeave=()=>current!=="new" || window.confirm(t("مغادرة البلاغ دون حفظ المسودة؟","Leave without saving this draft?"));
+  accountButton.onclick=()=>{
+    accountMenu.hidden=!accountMenu.hidden;
+    accountButton.setAttribute("aria-expanded",String(!accountMenu.hidden));
+  };
+  accountMenu.onkeydown=e=>{if(e.key==="Escape"){accountMenu.hidden=true;accountButton.setAttribute("aria-expanded","false");accountButton.focus();}};
+  on("open-account","click",()=>{if(allowLeave()){current="account";render();}});
   const isDraft=loggedIn && current==="new";
   const side=isDraft?'<aside class="draft-sidebar">'+button(t("إلغاء البلاغ","Cancel report"),"cancel-draft","cancel-draft")+'</aside>':"";
   const back=current!=="home" && !isDraft ? '<div class="controls">'+
@@ -91,10 +103,12 @@ function render() {
     if (!window.confirm(t("إلغاء البلاغ الجديد؟ لن تُحفظ البيانات المدخلة.","Cancel this new report? Entered information will not be saved."))) return;
     current="home";selected=null;tracking=null;render();
   });
-  on("logout","click",async ()=>{
+  const logout=async ()=>{
     await api("logout",{});
     tracking=null; selected=null; reportFilter="all"; current="home"; await refresh();
-  });
+  };
+  on("logout","click",logout);
+  on("quick-logout","click",()=>{if(allowLeave())return logout();});
   on("home","click",()=>{ current="home"; selected=null; tracking=null; render(); });
   on("track","click",()=>{ current="track"; render(); });
   if (current === "detail") detail();
@@ -289,13 +303,18 @@ function fieldHTML(n,f,v) {
     const extra = f.kind==="digits" ? ' dir="ltr" inputmode="numeric" pattern="[0-9]{1,32}" maxlength="32"' : ' maxlength="240"';
     control='<input'+attr+extra+' aria-label="'+label+'" type="'+type+'" value="'+esc(v)+'">';
   }
-  if (f.kind==="datetime-local" || f.kind==="date") {
-    const riyadhDate = new Date(Date.now()+3*60*60*1000).toISOString();
-    const max = riyadhDate.slice(0,f.kind==="date"?10:16);
-    control=control.replace("<input",'<input dir="ltr" max="'+max+'"');
-    if (f.kind==="datetime-local") {
-      control='<div class="date-control">'+control+'<button type="button" class="outline" data-now="'+name+'">'+t("الآن","Now")+'</button></div>';
-    }
+  if (f.kind==="date") {
+    const today=new Date(Date.now()+3*60*60*1000).toISOString().slice(0,10);
+    control=control.replace("<input",'<input dir="ltr" max="'+today+'"');
+  }
+  if (f.kind==="datetime-local") {
+    const [day="",time=""]=(v||"").split("T");
+    const required=f.required?" required":"";
+    control='<input type="hidden"'+attr+' value="'+esc(v)+'">'+
+      '<div class="date-control"><label>'+t("التاريخ","Date")+
+      '<input type="date" dir="ltr" data-time-part="date" value="'+esc(day)+'"'+required+'></label>'+
+      '<label>'+t("الوقت","Time")+'<input type="time" dir="ltr" data-time-part="time" value="'+esc(time)+'"'+required+'></label>'+
+      '<button type="button" class="outline" data-now="'+name+'">'+t("الآن","Now")+'</button></div>';
   }
   return '<div class="field '+(["multi","area","check"].includes(f.kind)?"wide":"")+'" data-wrap="'+name+'">'+(f.kind!=="check" ? '<span>'+label+(f.required?' <b class="required">*</b>':'')+'</span>' : '')+control+'</div>';
 }
@@ -332,10 +351,17 @@ function configureForm(submit) {
       matrix.innerHTML=matrixHTML(i,l);
     }
   };
+  const syncTime=container=>{
+    const date=container.querySelector('[data-time-part="date"]').value;
+    const time=container.querySelector('[data-time-part="time"]').value;
+    container.querySelector("[data-field]").value=date&&time?date+"T"+time:"";
+  };
   form.querySelectorAll("[data-now]").forEach(button=>button.addEventListener("click",()=>{
-    const input=form.querySelector('[data-field="'+button.dataset.now+'"]');
-    input.value=new Date(Date.now()+3*60*60*1000).toISOString().slice(0,16);
-    sync();
+    const [date,time]=new Date(Date.now()+3*60*60*1000).toISOString().slice(0,16).split("T");
+    const container=button.closest("[data-wrap]");
+    container.querySelector('[data-time-part="date"]').value=date;
+    container.querySelector('[data-time-part="time"]').value=time;
+    syncTime(container);
   }));
   for (const picker of form.querySelectorAll(".department-picker")) {
     const search=picker.querySelector("[data-department-search]");
@@ -381,11 +407,20 @@ function configureForm(submit) {
 
   }));
   sync();
+  form.addEventListener("invalid",e=>{
+    const label=e.target.closest("[data-wrap]")?.querySelector(":scope > span")?.textContent?.replace("*","").trim();
+    if (label) notice(t("راجع حقل ","Check the field ")+label,true);
+  },true);
   form.addEventListener("submit",async e=>{
     e.preventDefault();
     const save=form.querySelector("button[type=submit]");
     save.disabled=true;
-    try { await submit(collect(form)); }
+    try {
+      form.querySelectorAll("[data-now]").forEach(button=>syncTime(button.closest("[data-wrap]")));
+      const data=collect(form);
+      if(data[1]?.date && data[1]?.discovery && data[1].discovery < data[1].date) throw new Error("dates");
+      await submit(data);
+    }
     catch(err) { notice(tr(errors[err.message] || errors.network),true); }
     finally { save.disabled=false; }
   });
@@ -509,14 +544,14 @@ function detail() {
 }
 on("language","click",()=>{
   const form=document.querySelector("#ovr-form");
-  const values=form ? [...form.querySelectorAll("[data-field]")].map(el=>({value:el.value,checked:el.checked})) : null;
+  const values=form ? [...form.querySelectorAll("[data-field], [data-time-part]")].map(el=>({value:el.value,checked:el.checked})) : null;
   const opened=activeAction;
   const username=document.querySelector("#username")?.value;
   const ref=document.querySelector("#ref")?.value, key=document.querySelector("#key")?.value;
   lang=1-lang;localStorage.setItem("ovr-lang",lang?"en":"ar");render();
   if (opened && current==="detail") document.querySelector("#action-"+selected.actions.indexOf(opened))?.click();
   if (values) {
-    const controls=[...document.querySelectorAll("#ovr-form [data-field]")];
+    const controls=[...document.querySelectorAll("#ovr-form [data-field], #ovr-form [data-time-part]")];
     controls.forEach((el,i)=>{el.value=values[i].value;el.checked=values[i].checked;});
     controls[0]?.dispatchEvent(new Event("change",{bubbles:true}));
     document.querySelectorAll(".department-picker").forEach(picker=>picker.dispatchEvent(new Event("change",{bubbles:true})));
