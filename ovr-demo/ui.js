@@ -454,10 +454,40 @@ function deadlineHTML(r) {
   const states={pending:t("قيد الانتظار","Pending"),met:t("ضمن المهلة","On time"),late:t("اكتمل متأخرًا","Completed late"),overdue:t("تجاوز المهلة","Overdue")};
   return Object.entries(r.deadlines).map(([key,d])=>'<div class="sla"><span>'+names[key]+'</span><b>'+states[d.state]+'</b><small>'+dateTime(d.due)+ (d.state==="pending" ? " · "+remaining(d.due) : "")+'</small></div>').join("");
 }
+function reportFieldText(f,value) {
+  if (f.kind==="check") return value?t("نعم","Yes"):t("لا","No");
+  if (f.kind==="multi") return value.map(i=>tr(f.choices[i])).join(t("، ",", "));
+  return f.choices?tr(f.choices[value]):value;
+}
+function printDocument(r) {
+  const sectionNumbers=Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
+  const meta=(label,value,iso=false)=>'<div><dt>'+esc(label)+'</dt><dd'+(iso?' dir="ltr"':'')+'>'+esc(value)+'</dd></div>';
+  const sections=sectionNumbers.map(number=>{
+    const section=schema.sections[number];
+    const record=r.sections[number];
+    const rows=section.fields
+      .filter(f=>record[f.key]!==undefined && record[f.key]!==null && record[f.key]!=="")
+      .map(f=>'<div class="ovr-document-field'+(f.kind==="area"?' ovr-document-narrative':'')+'"><dt>'+esc(tr(f.label))+
+        '</dt><dd dir="auto">'+esc(reportFieldText(f,record[f.key])||"—")+'</dd></div>');
+    if (!rows.length) return "";
+    return '<section class="ovr-document-section"><h2><b>'+number+'</b>'+esc(tr(section.label))+
+      '</h2><dl>'+rows.join("")+'</dl></section>';
+  }).join("");
+  return '<article class="ovr-print-document" aria-label="'+t("نسخة البلاغ للطباعة","Printable report")+'">'+
+    '<div class="ovr-document-masthead"><img src="/logo.png" alt=""><div><strong>'+esc(facilityLabel())+'</strong><p>'+
+    t("قسم الجودة وسلامة المرضى","Quality and Patient Safety Department")+'</p></div></div>'+
+    '<div class="ovr-document-title"><h1>'+t("تقرير حادثة أو واقعة","Incident / Occurrence Report")+'</h1>'+
+    '<span>'+esc(tr(stages[r.stage]))+'</span></div>'+
+    '<dl class="ovr-document-meta">'+meta(t("رقم البلاغ","Report reference"),r.id,true)+
+    meta(t("تاريخ رفع البلاغ","Submitted on"),dateTime(r.created))+
+    (r.score==null?"":meta(t("درجة المخاطر","Risk score"),r.score))+'</dl>'+
+    sections+
+    '<div class="ovr-document-end">'+esc(facilityLabel())+'<b dir="ltr">'+esc(r.id)+'</b></div></article>';
+}
 function sectionSummary(n,record,r) {
   const values=schema.sections[n].fields.filter(f=>record?.[f.key]!==undefined).map(f=>{
     const value=record[f.key];
-    const display=f.kind==="check" ? (value?t("نعم","Yes"):t("لا","No")) : f.kind==="multi" ? value.map(i=>tr(f.choices[i])).join("، ") : f.choices ? tr(f.choices[value]) : value;
+    const display=reportFieldText(f,value);
     return '<div><dt>'+tr(f.label)+'</dt><dd>'+esc(display||"—")+'</dd></div>';
   }).join("");
   let extra="";
@@ -495,7 +525,7 @@ function detail() {
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
     r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i)).join("")+'</div><div id="action-area"></div>'+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
-    '<div class="summaries">'+numbers.map(n=>sectionSummary(n,r.sections[n],r)).join("")+'</div>';
+    '<div class="summaries">'+numbers.map(n=>sectionSummary(n,r.sections[n],r)).join("")+'</div>'+printDocument(r);
   on("print","click",()=>window.print());
   const save=async (action,data={})=>{
     await api("action",{...tracking,action,...data});
