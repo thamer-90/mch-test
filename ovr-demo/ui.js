@@ -179,9 +179,11 @@ function register() {
   const departments=field(1,"reporting").choices;
   document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب","Create an account")+'</h2><form id="register-form">'+
     '<label>'+t("اسم العرض","Display name")+'<input name="name" maxlength="60" required></label>'+
-    '<label>'+t("البريد الوظيفي","Work email")+'<input name="username" dir="ltr" maxlength="64" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" autocomplete="username" autocapitalize="none" placeholder="'+t("الجزء قبل @","Part before @")+'" required></label>'+
-    '<label>'+t("نطاق البريد","Email domain")+'<select name="domain" dir="ltr" required><option value="">'+t("اختر النطاق","Select domain")+'</option>'+
-    schema.email_domains.map(domain=>'<option value="'+esc(domain)+'">@'+esc(domain)+'</option>').join("")+'</select></label>'+
+    '<div class="work-email-field"><label for="work-email-prefix">'+t("البريد الوظيفي","Work email")+'</label>'+
+    '<div class="work-email-control" dir="ltr"><input id="work-email-prefix" name="username" maxlength="64" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" autocomplete="username" autocapitalize="none" placeholder="'+t("الجزء قبل @","Part before @")+'" required>'+
+    '<select name="domain" aria-label="'+t("نطاق البريد","Email domain")+'" required>'+
+    schema.email_domains.map(domain=>'<option value="'+esc(domain)+'"'+(domain==="moh.gov.sa"?' selected':'')+'>@'+esc(domain)+'</option>').join("")+
+    '</select></div></div>'+
     '<p class="muted">'+t("تسجل الدخول بالجزء اللي قبل @ فقط.","Sign in using only the part before @.")+'</p>'+
     '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
     departments.map((dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>').join("")+'</select></label>'+
