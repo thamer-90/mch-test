@@ -90,9 +90,13 @@ ACTIONS = {
 }
 CURRENT_ACTIONS = {
     "route": ("intake", "risk", (), "assessment"),
-    "assess": ("assessment", "manager", (7, 8, 9), "review"),
+    "assess": ("assessment", "manager", (7, 8, 9, 12), "review"),
     "review": ("review", "risk", (10, 11, 12), "response"),
-    "respond": ("response", "responding", (13,), "closed"),
+    "respond": ("response", "responding", (13,), "release"),
+    "release": ("release", "risk", (11,), "feedback"),
+    "reporter-feedback": ACTIONS["reporter-feedback"],
+    "manager-feedback": ACTIONS["manager-feedback"],
+    "close": ("feedback", "risk", (), "closed"),
 }
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
@@ -147,10 +151,6 @@ def validate(number, payload, sections):
     result = {}
     for field in SECTIONS[number]["fields"]:
         key, kind, options = field["key"], field["kind"], field["choices"]
-        if number == 5 and key != "anonymous" and raw.get("anonymous") is True:
-            continue
-        if number == 14 and sections["5"]["anonymous"] and key in ("name","title","badge","signature"):
-            continue
         if number == 7 and key in ("injury_types", "harm") and raw.get("injury") != 0:
             continue
         if key == "med_code" and not (
@@ -172,6 +172,8 @@ def validate(number, payload, sections):
             result[key] = list(dict.fromkeys(values)) if kind == "multi" else value
         else:
             if not isinstance(value, str) or not value.strip() or len(value) > (6000 if kind == "area" else 240):
+                raise Invalid("invalid")
+            if kind == "email" and not re.fullmatch(r"[^ @\s]+@[^ @\s]+\.[^ @\s]+", value):
                 raise Invalid("invalid")
             if kind == "digits" and not re.fullmatch(r"[0-9]{1,32}", value):
                 raise Invalid("digits")
@@ -200,7 +202,7 @@ def deadlines(s, timeline):
     result = {"receipt": discovered + timedelta(hours=24)}
     if "review" in timeline and (score(s) or 99) <= 6:
         result["response"] = datetime.fromisoformat(timeline["review"]) + timedelta(days=10)
-    if "respond" in timeline and timeline.get("workflow") != 2:
+    if "respond" in timeline:
         due = datetime.fromisoformat(timeline["respond"])
         for _ in range(2):
             due += timedelta(days=1)
@@ -234,11 +236,26 @@ def access(row, s, account, token, timeline):
 
 
 def actions_for(row, s, role, timeline):
+    if row["stage"] == "returned":
+        return []
     if timeline.get("workflow") == 2:
-        return [action for action, (stage, actor, _, _) in CURRENT_ACTIONS.items()
-                if stage == row["stage"] and (actor == role or
-                    (action == "respond" and role == "manager" and
-                     s["1"]["responding"] == s["1"]["reporting"]))]
+        stage = row["stage"]
+        available = []
+        for action, (required_stage, actor, fields, _) in CURRENT_ACTIONS.items():
+            feedback = action in ("reporter-feedback", "manager-feedback")
+            if required_stage != stage and not (feedback and stage == "closed" and "13" in s):
+                continue
+            same_department = s["1"]["responding"] == s["1"]["reporting"]
+            if actor != role and not (action == "respond" and role == "manager" and same_department):
+                continue
+            if feedback and str(fields[0]) in s:
+                continue
+            if action == "close" and not all(key in s for key in ("14", "15")):
+                continue
+            available.append(action)
+        if role == "risk" and stage != "closed":
+            available.append("return")
+        return available
     allowed = [action for action, (stage, actor, fields, _) in ACTIONS.items()
                if stage == row["stage"] and (actor == role or (action == "respond" and role == "manager"
                     and s["1"]["responding"] == s["1"]["reporting"]))
@@ -247,23 +264,42 @@ def actions_for(row, s, role, timeline):
                and (action != "review" or "receive" in timeline)]
     if role == "risk" and "receive" not in timeline and row["stage"] != "closed":
         allowed.insert(0, "receive")
+    if role == "risk" and row["stage"] != "closed":
+        allowed.append("return")
     return allowed
 
 
 def view(row, s, role, timeline):
     permitted = {
-        "risk": range(1,16),
-        "manager": (*range(1,14),15),
+        "risk": range(1,17),
+        "manager": (1,2,3,4,6,7,8,9,10,11,12,13,15),
         "responding": (1,3,10,13),
-        "owner": (*range(1,7),14,*( (13,) if "release" in timeline or (timeline.get("workflow") == 2 and row["stage"] == "closed") else () )),
+        "owner": (*range(1,5),6,14,16,*( (13,) if "release" in timeline or (timeline.get("workflow") == 2 and row["stage"] == "closed") else () )),
     }[role]
     visible = {str(n): s[str(n)] for n in permitted if str(n) in s}
+    if role != "risk" and "14" in visible:
+        visible["14"] = {k:v for k,v in visible["14"].items() if k in ("shared","satisfied","comments")}
+    if role != "risk" and "11" in visible:
+        visible["11"] = {k:v for k,v in visible["11"].items() if k != "reply"}
+    if role == "owner" and "release" in timeline and s.get("11", {}).get("reply"):
+        visible["11"] = {"reply":s["11"]["reply"]}
+    if role == "risk" and "11" in visible:
+        checks = {"receipt":"received_24h", "response":"received_10d", "feedback":"sent_2d"}
+        unit = {"closed":0 if row["stage"] == "closed" else 1, **visible["11"]}
+        if row["stage"] == "closed":
+            unit["closed"] = 0
+        for key, record in deadlines(s,timeline).items():
+            if record["state"] in ("met","late","overdue") and row["stage"] != "returned":
+                unit.setdefault(checks[key],0 if record["state"] == "met" else 1)
+        if "review" in timeline and (score(s) or 0) > 6:
+            unit.setdefault("received_10d",2)
+        visible["11"] = unit
     if role == "owner" and "13" in visible:
         visible["13"] = {k:v for k,v in visible["13"].items() if k in ("immediate","planned")}
     return dict(id=row["id"], stage=row["stage"], sections=visible,
                 created=timeline["create"], workflow=timeline.get("workflow",1), role=role, actions=actions_for(row,s,role,timeline),
                 score=score(s) if role in ("risk","manager") else None,
-                deadlines=deadlines(s,timeline) if role in ("risk","manager") else {})
+                deadlines=deadlines(s,timeline) if row["stage"] != "returned" and role in ("risk","manager") else {})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -392,7 +428,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Invalid("dates")
             identifier = "OVR-" + secrets.token_hex(6).upper()
             token = secrets.token_urlsafe(32) if anonymous else None
-            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,None if anonymous else account,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
+            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account.split("-")[0] == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             return dict(id=identifier,token=token)
         if self.path not in ("/api/report","/api/action"):
@@ -413,14 +449,25 @@ class Handler(BaseHTTPRequestHandler):
         if action not in actions_for(row,s,role,timeline):
             raise PermissionError()
         stage = row["stage"]
-        if action != "receive":
+        if action == "return":
+            s["16"] = validate(16,payload,s)
+            stage = "returned"
+        elif action != "receive":
             transitions = CURRENT_ACTIONS if timeline.get("workflow") == 2 else ACTIONS
             _, _, fields, stage = transitions[action]
             for n in fields:
                 section = validate(n,payload,s)
                 if action == "close" and (any(s[k]["satisfied"] == 1 for k in ("14","15"))) and not section.get("notes"):
                     raise Invalid("required")
+                if n == 11:
+                    if action == "release" and not section.get("reply"):
+                        raise Invalid("required")
+                    section["closed"] = 0 if action == "close" else 1
                 s[str(n)] = section
+            if action == "close":
+                s.setdefault("11", {})["closed"] = 0
+            if action in ("reporter-feedback","manager-feedback"):
+                stage = row["stage"]
         if action == "route":
             timeline["receive"] = at
         timeline[action] = at
