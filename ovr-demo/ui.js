@@ -96,8 +96,7 @@ function render() {
   const side=isDraft?'<aside class="draft-sidebar">'+button(t("إلغاء البلاغ","Cancel report"),"cancel-draft","cancel-draft")+'</aside>':"";
   const back=current!=="home" && !isDraft ? '<div class="controls">'+
     button(loggedIn?t("العودة للرئيسية","Back to dashboard"):t("تسجيل الدخول","Sign in"),"home","outline")+'</div>':"";
-  app.innerHTML='<div class="demobar"><span>'+t("نسخة تجريبية · بيانات وهمية فقط","Demo · Synthetic data only")+'</span></div>'+
-    '<div class="'+(isDraft?"workspace":"guest-workspace")+'">'+side+
+  app.innerHTML='<div class="'+(isDraft?"workspace":"guest-workspace")+'">'+side+
     '<div class="workspace-body">'+back+'<div id="notice" role="status"></div><div id="page"></div></div></div>';
   on("cancel-draft","click",()=>{
     if (!window.confirm(t("إلغاء البلاغ الجديد؟ لن تُحفظ البيانات المدخلة.","Cancel this new report? Entered information will not be saved."))) return;
@@ -136,7 +135,6 @@ function profile(account) {
     '</section>';
 }
 function login() {
-  const accounts=Object.entries(schema.usernames);
   document.querySelector("#page").innerHTML='<div class="access-layout">'+
     '<section class="access-intro"><div class="access-art" aria-hidden="true"><i></i><i></i><i></i></div><div class="access-copy"><h1>'+
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
@@ -146,30 +144,13 @@ function login() {
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{8}" maxlength="8" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
     '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+
-    button(t("إنشاء حساب","Create account"),"register","outline register-link")+
-    '<details class="access-directory"><summary>'+t("دليل الحسابات التجريبية","Demo account directory")+'</summary><p>'+t("كلمة المرور للجميع","Shared password")+
-    ' <code dir="ltr">12345678</code></p><label>'+t("ابحث بالاسم أو القسم أو اسم المستخدم","Search by name, department, or username")+
-    '<input id="account-search" type="search"></label><ul>'+accounts.map(([user,account])=>'<li><button type="button" data-user="'+user+
-    '"><span>'+esc(tr(schema.names[account])+' · '+roleLabel(account))+'</span><code dir="ltr">'+user+'</code></button></li>').join("")+
-    '</ul><p id="accounts-empty" hidden>'+t("لا توجد حسابات مطابقة.","No matching accounts.")+'</p></details></section></div>';
+    button(t("إنشاء حساب","Create account"),"register","outline register-link")+'</section></div>';
   on("register","click",()=>{current="register";render();});
   on("show-password","click",e=>{
     const input=document.querySelector("#password");
     const reveal=input.type==="password";
     input.type=reveal?"text":"password";
     e.currentTarget.textContent=reveal?t("إخفاء","Hide"):t("إظهار","Show");
-  });
-  const directory=document.querySelector(".access-directory");
-  const choices=[...directory.querySelectorAll("[data-user]")];
-  on("account-search","input",e=>{
-    const query=e.target.value.trim().toLowerCase();
-    for (const choice of choices) choice.parentElement.hidden=!choice.textContent.toLowerCase().includes(query);
-    document.querySelector("#accounts-empty").hidden=choices.some(choice=>!choice.parentElement.hidden);
-  });
-  for (const choice of choices) choice.addEventListener("click",()=>{
-    document.querySelector("#username").value=choice.dataset.user;
-    directory.open=false;
-    document.querySelector("#password").focus();
   });
   on("username","input",e=>{e.target.value=e.target.value.replace(/[^A-Za-z0-9-]/g,"");});
   on("password","input",e=>{e.target.value=e.target.value.replace(/[^0-9]/g,"");});
@@ -193,13 +174,12 @@ function myAccount() {
 }
 function register() {
   const departments=field(1,"reporting").choices;
-  document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب تجريبي","Create a demo account")+'</h2><form id="register-form">'+
-    '<label>'+t("اسم للعرض (وهمي)","Display name (fictional)")+'<input name="name" maxlength="60" required></label>'+
+  document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب","Create an account")+'</h2><form id="register-form">'+
+    '<label>'+t("اسم العرض","Display name")+'<input name="name" maxlength="60" required></label>'+
     '<label>'+t("اسم المستخدم","Username")+'<input name="username" dir="ltr" maxlength="24" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)?" autocomplete="username" required></label>'+
     '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
     departments.map((dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>').join("")+'</select></label>'+
-    '<label>'+t("كلمة المرور التجريبية","Demo password")+'<input name="password" dir="ltr" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></label>'+
-    '<p class="muted">'+t("كلمة المرور للتجربة","Demo password")+' <code dir="ltr">12345678</code></p>'+
+    '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></label>'+
     '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
   on("register-form","submit",async e=>{
     e.preventDefault();
@@ -509,7 +489,7 @@ function detail() {
   const r=selected;
   const numbers=r.role==="risk"?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
   document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
-    '<p class="print-confidential">CONFIDENTIAL - Not part of Medical Record</p>'+workflow(r)+'<div class="controls">'+
+    '<p class="print-confidential">CONFIDENTIAL — NOT PART OF THE MEDICAL REPORT</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
     r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i)).join("")+'</div><div id="action-area"></div>'+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
