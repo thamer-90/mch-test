@@ -62,7 +62,9 @@ function notice(message, error=false) {
 function heading(title, subtitle) {
   return '<div class="page-title"><h1>' + title + '</h1><p>' + subtitle + '</p></div>';
 }
+const facilityLabel = () => t("تجمع حائل الصحي - الولادة والاطفال", "Hail Health Cluster - Maternity and Children's Hospital");
 function refreshHeader() {
+  document.querySelector("#facility-footer").textContent = facilityLabel();
   document.documentElement.lang = lang ? "en" : "ar";
   document.documentElement.dir = lang ? "ltr" : "rtl";
   document.querySelector("#hospital").textContent = t("مستشفى الولادة والأطفال","Maternity and Children's Hospital");
@@ -489,7 +491,7 @@ function detail() {
   const r=selected;
   const numbers=r.role==="risk"?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
   document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
-    '<p class="print-confidential">تجمع حائل الصحي - مستشفى الولادة والنساء</p>'+workflow(r)+'<div class="controls">'+
+    '<p class="print-confidential">'+esc(facilityLabel())+'</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
     r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i)).join("")+'</div><div id="action-area"></div>'+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
