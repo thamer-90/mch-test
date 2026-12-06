@@ -113,7 +113,6 @@ function render() {
   on("logout","click",logout);
   on("quick-logout","click",()=>{if(allowLeave())return logout();});
   on("home","click",()=>{ current="home"; selected=null; tracking=null; render(); });
-  on("track","click",()=>{ current="track"; render(); });
   if (current === "detail") detail();
   else if (current === "new") create();
   else if (current === "track") track();
@@ -241,6 +240,7 @@ function overview() {
     (state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
       chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
   on("inbox-new","click",()=>{current="new";render();});
+  on("track","click",()=>{ current="track"; render(); });
   groups.forEach(([key])=>on("filter-"+key,"click",()=>{
     reportFilter=key;
     overview();
