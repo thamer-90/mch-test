@@ -130,6 +130,11 @@ def init():
                 last_number INTEGER NOT NULL
             );
             INSERT OR IGNORE INTO report_sequence VALUES (1, 0);
+            CREATE TABLE IF NOT EXISTS tracking_attempts (
+                report_id TEXT PRIMARY KEY,
+                failures INTEGER NOT NULL,
+                retry_after TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS reports (
                 id TEXT PRIMARY KEY, owner TEXT, token TEXT, sections TEXT NOT NULL,
                 stage TEXT NOT NULL, timeline TEXT NOT NULL
@@ -241,7 +246,7 @@ TRACKING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 
 def create_tracking_key():
-    return "-".join("".join(secrets.choice(TRACKING_ALPHABET) for _ in range(4)) for _ in range(4))
+    return "".join(secrets.choice(TRACKING_ALPHABET) for _ in range(6))
 
 
 def matches_tracking_key(stored, provided):
@@ -250,6 +255,8 @@ def matches_tracking_key(stored, provided):
     if secrets.compare_digest(stored, digest(provided)):
         return True
     compact = re.sub(r"[\s-]", "", provided).upper()
+    if len(compact) == 6 and all(char in TRACKING_ALPHABET for char in compact):
+        return secrets.compare_digest(stored, digest(compact))
     if len(compact) != 16 or not all(char in TRACKING_ALPHABET for char in compact):
         return False
     canonical = "-".join(compact[i:i + 4] for i in range(0, 16, 4))
@@ -484,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not db.execute("SELECT 1 FROM reports WHERE id = ?", (identifier,)).fetchone():
                     break
             token = create_tracking_key() if anonymous else None
-            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account.split("-")[0] == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
+            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account.split("-")[0] == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2, **({"short_tracking":True} if token else {})})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             return dict(id=identifier,token=token)
         if self.path not in ("/api/report","/api/action"):
@@ -496,6 +503,18 @@ class Handler(BaseHTTPRequestHandler):
         if not row:
             raise LookupError()
         s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
+        if timeline.get("short_tracking") and token:
+            attempt = db.execute("SELECT failures,retry_after FROM tracking_attempts WHERE report_id=?", (identifier,)).fetchone()
+            active = attempt and attempt["retry_after"] > at
+            if active and attempt["failures"] >= 6:
+                raise Invalid("tracking_retry")
+            if not matches_tracking_key(row["token"], token):
+                failures = attempt["failures"] + 1 if active else 1
+                retry_after = attempt["retry_after"] if active else (now()+timedelta(hours=1)).isoformat()
+                db.execute("INSERT OR REPLACE INTO tracking_attempts VALUES (?,?,?)", (identifier,failures,retry_after))
+                db.commit()
+                raise LookupError()
+            db.execute("DELETE FROM tracking_attempts WHERE report_id=?", (identifier,))
         role = access(row,s,account,token,timeline)
         if not role:
             raise LookupError()
