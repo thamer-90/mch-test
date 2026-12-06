@@ -237,9 +237,28 @@ def deadlines(s, timeline):
     return out
 
 
+TRACKING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def create_tracking_key():
+    return "-".join("".join(secrets.choice(TRACKING_ALPHABET) for _ in range(4)) for _ in range(4))
+
+
+def matches_tracking_key(stored, provided):
+    if not stored or not provided:
+        return False
+    if secrets.compare_digest(stored, digest(provided)):
+        return True
+    compact = re.sub(r"[\s-]", "", provided).upper()
+    if len(compact) != 16 or not all(char in TRACKING_ALPHABET for char in compact):
+        return False
+    canonical = "-".join(compact[i:i + 4] for i in range(0, 16, 4))
+    return secrets.compare_digest(stored, digest(canonical))
+
+
 def access(row, s, account, token, timeline):
     role = (account or "").split("-")[0]
-    if row["token"] and token and secrets.compare_digest(row["token"], digest(token)):
+    if matches_tracking_key(row["token"], token):
         return "owner"
     if account and row["owner"] == account:
         return "owner"
@@ -464,7 +483,7 @@ class Handler(BaseHTTPRequestHandler):
                 identifier = f"OVR-{number:04d}"
                 if not db.execute("SELECT 1 FROM reports WHERE id = ?", (identifier,)).fetchone():
                     break
-            token = secrets.token_urlsafe(32) if anonymous else None
+            token = create_tracking_key() if anonymous else None
             db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account.split("-")[0] == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             return dict(id=identifier,token=token)
