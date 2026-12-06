@@ -24,6 +24,7 @@ const actions = {
   "manager-feedback":["إرسال مراجعة المدير","Submit manager feedback"],close:["إغلاق البلاغ","Close report"]
 };
 const errors = {
+  tracking_retry:["محاولات التتبّع كثيرة. حاول بعد ساعة.","Too many tracking attempts. Try again in an hour."],
   email_domain:["اختر نطاق البريد الوظيفي.","Select a work email domain."],
   password_policy:["اختر كلمة مرور من 8 خانات على الأقل، مختلفة عن كلمة المرور التجريبية.","Choose a password of at least 8 characters, different from the demo password."],
   username_taken:["اسم المستخدم مستخدم بالفعل.","That username is already taken."],
