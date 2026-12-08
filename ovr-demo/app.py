@@ -90,8 +90,7 @@ ACCOUNT_NAMES[ADMIN_ACCOUNT] = ("مسؤول النظام", "System Administrator
 ACTIONS = {
     "assess": ("assessment", "manager", (7, 8, 9, 12), "review"),
     "review": ("review", "risk", (10, 11), "response"),
-    "respond": ("response", "responding", (13,), "release"),
-    "release": ("release", "risk", (), "feedback"),
+    "respond": ("response", "responding", (13,), "feedback"),
     "reporter-feedback": ("feedback", "owner", (14,), "feedback"),
     "manager-feedback": ("feedback", "manager", (15,), "feedback"),
     "close": ("feedback", "risk", (11,), "closed"),
@@ -100,8 +99,7 @@ CURRENT_ACTIONS = {
     "route": ("intake", "risk", (), "assessment"),
     "assess": ("assessment", "manager", (7, 8, 9, 12), "review"),
     "review": ("review", "risk", (10, 11, 12), "response"),
-    "respond": ("response", "responding", (13,), "release"),
-    "release": ("release", "risk", (11,), "feedback"),
+    "respond": ("response", "responding", (13,), "feedback"),
     "reporter-feedback": ACTIONS["reporter-feedback"],
     "manager-feedback": ACTIONS["manager-feedback"],
     "close": ("feedback", "risk", (), "closed"),
@@ -167,6 +165,7 @@ def init():
                 id INTEGER PRIMARY KEY, report TEXT, action TEXT, actor TEXT, at TEXT
             );
         """)
+        db.execute("UPDATE reports SET stage='feedback' WHERE stage='release'")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(demo_accounts)")}
         for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
@@ -326,7 +325,7 @@ def deadlines(s, timeline):
         result["feedback"] = due
     out = {}
     for key, due in result.items():
-        action = {"receipt":"receive", "response":"respond", "feedback":"release"}[key]
+        action = {"receipt":"receive", "response":"respond", "feedback":"release" if "release" in timeline else "respond"}[key]
         if action in timeline:
             state = "met" if datetime.fromisoformat(timeline[action]) <= due else "late"
         else:
@@ -412,7 +411,7 @@ def view(row, s, role, timeline):
         "admin": range(1,17),
         "manager": (1,2,3,4,6,7,8,9,10,11,12,13,15),
         "responding": (1,3,10,13),
-        "owner": (*range(1,5),6,14,16,*( (13,) if "release" in timeline or (timeline.get("workflow") == 2 and row["stage"] == "closed") else () )),
+        "owner": (*range(1,5),6,14,16,*( (13,) if row["stage"] in ("feedback", "closed") else () )),
     }[role]
     visible = {str(n): s[str(n)] for n in permitted if str(n) in s}
     if role not in ("risk","admin") and "14" in visible:
@@ -678,8 +677,6 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "close" and (any(s[k]["satisfied"] == 1 for k in ("14","15"))) and not section.get("notes"):
                     raise Invalid("required")
                 if n == 11:
-                    if action == "release" and not section.get("reply"):
-                        raise Invalid("required")
                     section["closed"] = 0 if action == "close" else 1
                 s[str(n)] = section
             if action == "close":
