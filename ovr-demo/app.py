@@ -79,6 +79,14 @@ ROLES["reporter-alt"] = 0
 USERNAMES["per-emp2"] = "reporter-alt"
 ACCOUNT_NAMES["reporter-alt"] = ["ريم", "Reem"]
 
+ADMIN_ACCOUNT = "admin-root"
+ADMIN_USERNAME = "ovr-admin"
+ADMIN_ROLES = ("reporter", "manager", "risk", "admin")
+ACCOUNT_STATES = ("pending", "active", "disabled")
+ROLES[ADMIN_ACCOUNT] = None
+USERNAMES[ADMIN_USERNAME] = ADMIN_ACCOUNT
+ACCOUNT_NAMES[ADMIN_ACCOUNT] = ("مسؤول النظام", "System Administrator")
+
 ACTIONS = {
     "assess": ("assessment", "manager", (7, 8, 9, 12), "review"),
     "review": ("review", "risk", (10, 11), "response"),
@@ -143,6 +151,15 @@ def init():
                 username TEXT PRIMARY KEY, account TEXT UNIQUE NOT NULL,
                 display_name TEXT NOT NULL, department INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS account_controls (
+                account TEXT PRIMARY KEY, role TEXT NOT NULL, status TEXT NOT NULL,
+                department INTEGER, password_hash TEXT
+            );
+            CREATE TABLE IF NOT EXISTS account_audit (
+                id INTEGER PRIMARY KEY, actor TEXT NOT NULL, target TEXT NOT NULL,
+                role TEXT NOT NULL, status TEXT NOT NULL, department INTEGER,
+                password_reset INTEGER NOT NULL, at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY, account TEXT NOT NULL, expires TEXT NOT NULL
             );
@@ -168,6 +185,68 @@ def reporter_contact(payload):
 
 def password_hash(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600_000).hex()
+
+
+def account_control(db, account, department):
+    control = db.execute("SELECT * FROM account_controls WHERE account=?", (account,)).fetchone()
+    if control:
+        return control["role"], control["status"], control["department"], control["password_hash"]
+    return (account or "").split("-")[0], "active", department, None
+
+
+def stored_password(password):
+    salt = secrets.token_hex(16)
+    return salt + ":" + password_hash(password, salt)
+
+
+def verify_password(password, stored):
+    if not stored or ":" not in stored:
+        return False
+    salt, expected = stored.split(":", 1)
+    return secrets.compare_digest(password_hash(password, salt), expected)
+
+
+def manage_accounts(db, method, payload, actor, at):
+    if method == "GET":
+        accounts = [(user,key,ACCOUNT_NAMES[key],None,ROLES[key],False) for user,key in USERNAMES.items()]
+        accounts.extend((row["username"],row["account"],[row["display_name"]]*2,row["email"],row["department"],bool(row["password_hash"]))
+                        for row in db.execute("SELECT * FROM demo_accounts"))
+        entries = []
+        for user,key,names,email,department,private_password in accounts:
+            role,status,department,override = account_control(db,key,department)
+            entries.append(dict(username=user,names=names,email=email,department=department,role=role,status=status,
+                                protected=key==ADMIN_ACCOUNT, private_password=private_password or bool(override)))
+        entries.sort(key=lambda entry: (entry["status"] != "pending", entry["username"]))
+        audit = [dict(row) for row in db.execute("SELECT * FROM account_audit ORDER BY id DESC LIMIT 30")]
+        return dict(accounts=entries,audit=audit)
+    username = payload.get("username")
+    if not isinstance(username, str) or username == ADMIN_USERNAME:
+        raise Invalid("invalid")
+    registered = db.execute("SELECT * FROM demo_accounts WHERE username=?", (username,)).fetchone()
+    target = USERNAMES.get(username) or (registered["account"] if registered else None)
+    if not target:
+        raise LookupError()
+    if target == actor:
+        raise PermissionError()
+    role,status,department = (payload.get("role"),payload.get("status"),payload.get("department"))
+    if role not in ADMIN_ROLES or status not in ACCOUNT_STATES:
+        raise Invalid("invalid")
+    if role in ("reporter","manager") and (type(department) is not int or not 0 <= department < len(DEPARTMENT_CODES)):
+        raise Invalid("invalid")
+    if role in ("admin","risk"):
+        department = None
+    _,_,_,override = account_control(db,target,department)
+    password = payload.get("password", "")
+    if not isinstance(password, str) or (password and (not 12 <= len(password) <= 128 or password == "12345678")):
+        raise Invalid("admin_password_policy")
+    if role == "admin" and not (password or override or (registered and registered["password_hash"])):
+        raise Invalid("admin_password_policy")
+    db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
+               (target,role,status,department,stored_password(password) if password else override))
+    db.execute("DELETE FROM sessions WHERE account=?", (target,))
+    db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
+               (actor,username,role,status,department,bool(password),at))
+    return dict(success=True)
 
 
 def digest(token):
@@ -277,17 +356,18 @@ def matches_tracking_key(stored, provided):
     return secrets.compare_digest(stored, digest(canonical))
 
 
-def access(row, s, account, token, timeline):
-    role = (account or "").split("-")[0]
+def access(row, s, account, token, role, department):
+    if role == "admin":
+        return role
     if matches_tracking_key(row["token"], token):
         return "owner"
     if account and row["owner"] == account:
         return "owner"
     if role == "risk":
         return role
-    if role == "manager" and ROLES[account] == s["1"]["reporting"] and row["stage"] != "intake":
+    if role == "manager" and department == s["1"]["reporting"] and row["stage"] != "intake":
         return role
-    if role == "manager" and ROLES[account] == s["1"]["responding"] and row["stage"] in ("response","release","feedback","closed"):
+    if role == "manager" and department == s["1"]["responding"] and row["stage"] in ("response","release","feedback","closed"):
         return "responding"
     return None
 
@@ -303,25 +383,25 @@ def actions_for(row, s, role, timeline):
             if required_stage != stage and not (feedback and stage == "closed" and "13" in s):
                 continue
             same_department = s["1"]["responding"] == s["1"]["reporting"]
-            if actor != role and not (action == "respond" and role == "manager" and same_department):
+            if role != "admin" and actor != role and not (action == "respond" and role == "manager" and same_department):
                 continue
             if feedback and str(fields[0]) in s:
                 continue
             if action == "close" and not all(key in s for key in ("14", "15")):
                 continue
             available.append(action)
-        if role == "risk" and stage == "intake":
+        if role in ("risk","admin") and stage == "intake":
             available.append("return")
         return available
     allowed = [action for action, (stage, actor, fields, _) in ACTIONS.items()
-               if stage == row["stage"] and (actor == role or (action == "respond" and role == "manager"
+               if stage == row["stage"] and (actor == role or role == "admin" or (action == "respond" and role == "manager"
                     and s["1"]["responding"] == s["1"]["reporting"]))
                and (action not in ("reporter-feedback", "manager-feedback") or s.get(str(fields[0]), {}).get("shared") != 0)
                and (action != "close" or all(s.get(k, {}).get("shared") == 0 for k in ("14","15")))
                and (action != "review" or "receive" in timeline)]
-    if role == "risk" and "receive" not in timeline and row["stage"] != "closed":
+    if role in ("risk","admin") and "receive" not in timeline and row["stage"] != "closed":
         allowed.insert(0, "receive")
-    if role == "risk" and row["stage"] == "assessment" and "assess" not in timeline:
+    if role in ("risk","admin") and row["stage"] == "assessment" and "assess" not in timeline:
         allowed.append("return")
     return allowed
 
@@ -329,18 +409,19 @@ def actions_for(row, s, role, timeline):
 def view(row, s, role, timeline):
     permitted = {
         "risk": range(1,17),
+        "admin": range(1,17),
         "manager": (1,2,3,4,6,7,8,9,10,11,12,13,15),
         "responding": (1,3,10,13),
         "owner": (*range(1,5),6,14,16,*( (13,) if "release" in timeline or (timeline.get("workflow") == 2 and row["stage"] == "closed") else () )),
     }[role]
     visible = {str(n): s[str(n)] for n in permitted if str(n) in s}
-    if role != "risk" and "14" in visible:
+    if role not in ("risk","admin") and "14" in visible:
         visible["14"] = {k:v for k,v in visible["14"].items() if k in ("shared","satisfied","comments")}
-    if role != "risk" and "11" in visible:
+    if role not in ("risk","admin") and "11" in visible:
         visible["11"] = {k:v for k,v in visible["11"].items() if k != "reply"}
     if role == "owner" and "release" in timeline and s.get("11", {}).get("reply"):
         visible["11"] = {"reply":s["11"]["reply"]}
-    if role == "risk" and "11" in visible:
+    if role in ("risk","admin") and "11" in visible:
         checks = {"receipt":"received_24h", "response":"received_10d", "feedback":"sent_2d"}
         unit = {"closed":0 if row["stage"] == "closed" else 1, **visible["11"]}
         if row["stage"] == "closed":
@@ -355,8 +436,8 @@ def view(row, s, role, timeline):
         visible["13"] = {k:v for k,v in visible["13"].items() if k in ("immediate","planned")}
     return dict(id=row["id"], stage=row["stage"], sections=visible,
                 created=timeline["create"], workflow=timeline.get("workflow",1), role=role, actions=actions_for(row,s,role,timeline),
-                score=score(s) if role in ("risk","manager") else None,
-                deadlines=deadlines(s,timeline) if row["stage"] != "returned" and role in ("risk","manager") else {})
+                score=score(s) if role in ("risk","manager","admin") else None,
+                deadlines=deadlines(s,timeline) if row["stage"] != "returned" and role in ("risk","manager","admin") else {})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -383,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
             file, content = STATIC[self.path]
             return self.send((ROOT / file).read_bytes(), content=content)
         if self.path == "/api/schema":
-            return self.send(dict(sections=SECTIONS, roles=ROLES, usernames=USERNAMES, names=ACCOUNT_NAMES, email_domains=EMAIL_DOMAINS))
+            return self.send(dict(sections=SECTIONS, email_domains=EMAIL_DOMAINS))
         self.dispatch({})
 
     def do_POST(self):
@@ -408,6 +489,8 @@ class Handler(BaseHTTPRequestHandler):
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
                 session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>?", (digest(session_id[1]),now().isoformat())).fetchone() if session_id else None
                 account = session["account"] if session else None
+                if account and account_control(db,account,None)[1] != "active":
+                    account = None
                 if self.command == "POST" and self.path in ("/api/login","/api/logout","/api/register"):
                     account = None
                     if self.path != "/api/logout":
@@ -431,19 +514,29 @@ class Handler(BaseHTTPRequestHandler):
                             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or not 0 <= department < len(DEPARTMENT_CODES):
                                 raise Invalid("invalid")
                             account = "reporter-demo_" + secrets.token_hex(12)
-                            salt = secrets.token_hex(16)
-                            stored = salt + ":" + password_hash(password, salt)
+                            stored = stored_password(password)
                             mobile, title = reporter_contact(payload)
                             db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
                                        (username,account,name.strip(),department,username+"@"+domain,stored,mobile,title))
+                            db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,"reporter","pending",department,None))
+                            db.commit()
+                            return self.send({"pending":True})
                         elif not account:
                             raise Invalid("credentials")
-                        elif saved and saved["password_hash"]:
-                            salt, expected = saved["password_hash"].split(":")
-                            if not secrets.compare_digest(password_hash(password, salt), expected):
+                        else:
+                            _,status,_,override = account_control(db,account,None)
+                            password_record = override or (saved["password_hash"] if saved else None)
+                            if account == ADMIN_ACCOUNT:
+                                password_record = override or os.environ.get("OVR_ADMIN_HASH")
+                                if not verify_password(password,password_record):
+                                    raise Invalid("credentials")
+                            elif password_record:
+                                if not verify_password(password,password_record):
+                                    raise Invalid("credentials")
+                            elif password != "12345678":
                                 raise Invalid("credentials")
-                        elif password != "12345678":
-                            raise Invalid("credentials")
+                            if status != "active":
+                                raise Invalid("account_pending" if status == "pending" else "account_disabled")
                     if session:
                         db.execute("DELETE FROM sessions WHERE id=?", (digest(session_id[1]),))
                     value = secrets.token_hex(32) if account else ""
@@ -467,24 +560,48 @@ class Handler(BaseHTTPRequestHandler):
     def handle_api(self, db, payload, account):
         registered = db.execute("SELECT * FROM demo_accounts WHERE account=?", (account,)).fetchone() if account and account not in ROLES else None
         department = registered["department"] if registered else ROLES.get(account)
+        account_role,_,department,account_password=account_control(db,account,department)
+        needs_setup = account == ADMIN_ACCOUNT and account_password is None
+        if needs_setup and self.path not in ("/api/state", "/api/admin/password"):
+            raise PermissionError()
+        if self.path == "/api/admin/password" and self.command == "POST":
+            if account_role != "admin":
+                raise PermissionError()
+            current, new = payload.get("current"), payload.get("password")
+            _,_,_,override = account_control(db,account,department)
+            stored = override or (os.environ.get("OVR_ADMIN_HASH") if account == ADMIN_ACCOUNT else registered["password_hash"] if registered else None)
+            if not isinstance(current, str) or len(current) > 128 or not verify_password(current,stored):
+                raise Invalid("credentials")
+            if not isinstance(new, str) or not 12 <= len(new) <= 128 or new == current:
+                raise Invalid("admin_password_policy")
+            db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
+                       (account,"admin","active",None,stored_password(new)))
+            db.execute("DELETE FROM sessions WHERE account=?", (account,))
+            db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
+                       (account,ADMIN_USERNAME if account == ADMIN_ACCOUNT else registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account),"admin","active",None,1,now().isoformat()))
+            return dict(success=True)
+        if self.path == "/api/admin/accounts":
+            if account_role != "admin":
+                raise PermissionError()
+            return manage_accounts(db,self.command,payload,account,now().isoformat())
         profile = None
         if account:
             username = registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account)
             names = [registered["display_name"]]*2 if registered else ACCOUNT_NAMES[account]
-            profile = dict(username=username, names=names, department=department, email=registered["email"] if registered else None,
+            profile = dict(username=username, names=names, role=account_role, needs_setup=needs_setup, department=department, email=registered["email"] if registered else None,
                            mobile=registered["mobile"] if registered else None,
                            title=registered["job_title"] if registered else None,
                            can_edit_contact=registered is not None)
         if self.command == "GET" and self.path == "/api/state":
-            rows = db.execute("SELECT * FROM reports ORDER BY rowid DESC").fetchall() if account else []
+            rows = db.execute("SELECT * FROM reports ORDER BY rowid DESC").fetchall() if account and not needs_setup else []
             reports = []
             for row in rows:
                 s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
-                role = access(row,s,account,None,timeline)
+                role = access(row,s,account,None,account_role,department)
                 if role:
                     reports.append(view(row,s,role,timeline))
             stats = None
-            if account == "risk":
+            if account_role in ("risk","admin"):
                 stats = dict(depts=Counter(r["sections"]["1"]["reporting"] for r in reports),
                              categories=Counter(c for r in reports for c in r["sections"].get("10",{}).get("category",[])))
             return dict(account=account,profile=profile,reports=reports,stats=stats)
@@ -498,11 +615,13 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("UPDATE demo_accounts SET mobile=?,job_title=? WHERE account=?", (mobile,title,account))
             return dict(success=True)
         if self.path == "/api/create":
+            if not account:
+                raise PermissionError()
             s = {}
             for n in (1,3,2,4,5,6):
                 s[str(n)] = validate(n,payload,s)
             anonymous = s["5"]["anonymous"]
-            if not anonymous and (not account or account.split("-")[0] != "reporter" or s["1"]["reporting"] != department):
+            if not anonymous and (not account or account_role != "reporter" or s["1"]["reporting"] != department):
                 raise PermissionError()
             first = s["1"]
             if first["discovery"] < first["date"] or datetime.fromisoformat(first["discovery"]).replace(tzinfo=LOCAL) > now():
@@ -515,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not db.execute("SELECT 1 FROM reports WHERE id = ?", (identifier,)).fetchone():
                     break
             token = create_tracking_key() if anonymous else None
-            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account.split("-")[0] == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2, **({"short_tracking":True} if token else {})})))
+            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2, **({"short_tracking":True} if token else {})})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             return dict(id=identifier,token=token)
         if self.path not in ("/api/report","/api/action"):
@@ -539,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.commit()
                 raise LookupError()
             db.execute("DELETE FROM tracking_attempts WHERE report_id=?", (identifier,))
-        role = access(row,s,account,token,timeline)
+        role = access(row,s,account,token,account_role,department)
         if not role:
             raise LookupError()
         if self.path == "/api/report":
