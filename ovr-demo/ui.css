@@ -291,3 +291,32 @@ textarea{min-height:100px;resize:vertical}
     button:not(:disabled){transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease}
   }
 }
+
+@media screen {
+  .account-hero{
+    padding:clamp(1.35rem,4vw,2.65rem);
+    margin-block-end:1.05rem;
+    border-radius:20px;
+    color:white;
+    background:radial-gradient(ellipse at 90% 5%,#286c71,transparent 66%),#14354b
+  }
+  .account-hero p{color:#cce8e7;font-weight:650;margin:0 0 .4rem}
+  .account-hero h1{font-size:clamp(1.6rem,4vw,2.5rem);line-height:1.2;margin:0 0 .4rem;overflow-wrap:anywhere}
+  .account-hero span{color:#d4e8ed}
+  .account-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:1rem;align-items:start}
+  .account-layout:has(> :only-child){grid-template-columns:minmax(0,1fr)}
+  .account-identity,.account-reporter{padding:clamp(1rem,3vw,1.6rem)}
+  .account-identity dl{margin:0}
+  .account-identity dl > div{padding:.65rem 0;border-bottom:1px solid var(--line)}
+  .account-identity dt{font-size:.84rem;color:var(--muted)}
+  .account-identity dd{margin:.28rem 0 0;overflow-wrap:anywhere;font-weight:700}
+  .account-exit{margin-top:1rem}
+  .account-reporter-intro{margin-bottom:1.1rem}
+  .account-reporter-intro h2{margin-bottom:.3rem}
+  .account-reporter-intro p{margin:0;color:var(--muted);line-height:1.6}
+  .account-contact-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}
+  .account-contact-fields label{display:grid;gap:.4rem;min-width:0;font-weight:650}
+  .account-save{display:flex;justify-content:flex-end;border-top:1px solid var(--line);margin-top:1.3rem;padding-top:1rem}
+  @media(max-width:780px){.account-layout{grid-template-columns:minmax(0,1fr)}}
+  @media(max-width:520px){.account-contact-fields{grid-template-columns:minmax(0,1fr)}.account-save button{width:100%}}
+}
