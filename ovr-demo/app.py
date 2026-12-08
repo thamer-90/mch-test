@@ -173,6 +173,10 @@ def validate(number, payload, sections):
     result = {}
     for field in SECTIONS[number]["fields"]:
         key, kind, options = field["key"], field["kind"], field["choices"]
+        if number == 2 and key == "mrn" and raw.get("setting") not in (0, 1):
+            continue
+        if number == 2 and key == "employee_number" and raw.get("setting") != 2:
+            continue
         if number == 7 and key in ("injury_types", "harm") and raw.get("injury") != 0:
             continue
         if key == "med_code" and not (
