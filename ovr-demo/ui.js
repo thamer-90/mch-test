@@ -167,13 +167,31 @@ function login() {
     } finally { submit.disabled=false; }
   });
 }
+function reporterContactFields(profile={}) {
+  return '<label>'+t("رقم الجوال","Mobile number")+'<input name="mobile" dir="ltr" inputmode="numeric" autocomplete="tel" pattern="[0-9]{1,32}" maxlength="32" value="'+esc(profile.mobile||"")+'"></label>'+
+    '<label>'+t("المسمّى الوظيفي","Job title")+'<input name="title" autocomplete="organization-title" maxlength="120" value="'+esc(profile.title||"")+'"></label>';
+}
 function myAccount() {
   const profile=state.profile;
   document.querySelector("#page").innerHTML=heading(t("حسابي","My account"),roleLabel(state.account))+
     '<section class="panel account-details"><dl><div><dt>'+t("الاسم","Name")+'</dt><dd>'+esc(tr(profile.names))+
     '</dd></div><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><code dir="ltr">'+esc(profile.username)+
     '</code></dd></div><div><dt>'+t("الدور والقسم","Role and department")+'</dt><dd>'+esc(roleLabel(state.account))+'</dd></div></dl><div class="controls account-controls">'+
-    button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>';
+    button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>'+
+    (profile.can_edit_contact?'<section class="access-card registration"><h2>'+t("بيانات المُبلّغ","Reporter details")+'</h2><form id="contact-form">'+
+    reporterContactFields(profile)+'<button type="submit">'+t("حفظ البيانات","Save details")+'</button></form></section>':"");
+  on("contact-form","submit",async e=>{
+    e.preventDefault();
+    const form=e.target;
+    const values=new FormData(form);
+    const save=form.querySelector('button[type="submit"]');
+    save.disabled=true;
+    try {
+      await api("profile",{mobile:values.get("mobile"),title:values.get("title")});
+      await refresh();
+      notice(t("تم حفظ البيانات.","Details saved."));
+    } finally { save.disabled=false; }
+  });
 }
 function register() {
   const departments=field(1,"reporting").choices;
@@ -187,6 +205,7 @@ function register() {
     '<p class="muted">'+t("تسجل الدخول بالجزء اللي قبل @ فقط.","Sign in using only the part before @.")+'</p>'+
     '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
     departments.map((dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>').join("")+'</select></label>'+
+    reporterContactFields()+
     '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>'+
     '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
   on("register-form","submit",async e=>{
@@ -195,7 +214,7 @@ function register() {
     const submit=e.target.querySelector('button[type="submit"]');
     submit.disabled=true;
     try {
-      await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),department:Number(values.get("department")),password:values.get("password")});
+      await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),department:Number(values.get("department")),password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
       current="home";
       await refresh();
     } finally { submit.disabled=false; }
@@ -440,7 +459,7 @@ function matrixHTML(i,l,showTable=false) {
 function create() {
   const reporter=state.account?.startsWith("reporter");
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
-    formHTML([3,2,1,4,6,5],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter,email:state.profile?.email||undefined}},t("إرسال البلاغ","Submit report"),false);
+    formHTML([3,2,1,4,6,5],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter,name:state.profile?tr(state.profile.names):undefined,email:state.profile?.email,mobile:state.profile?.mobile,title:state.profile?.title}},t("إرسال البلاغ","Submit report"),false);
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
   configureForm(async data=>{
     if (!reporter) data[5]={...data[5],anonymous:true};
