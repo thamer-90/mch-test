@@ -151,9 +151,19 @@ def init():
             );
         """)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(demo_accounts)")}
-        for column in ("email", "password_hash"):
+        for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
                 db.execute(f"ALTER TABLE demo_accounts ADD COLUMN {column} TEXT")
+
+
+def reporter_contact(payload):
+    mobile, title = payload.get("mobile", ""), payload.get("title", "")
+    if not isinstance(mobile, str) or not isinstance(title, str) or len(title.strip()) > 120:
+        raise Invalid("invalid")
+    mobile = mobile.strip()
+    if mobile and not re.fullmatch(r"[0-9]{1,32}", mobile):
+        raise Invalid("digits")
+    return mobile, title.strip()
 
 
 def password_hash(password, salt):
@@ -423,8 +433,9 @@ class Handler(BaseHTTPRequestHandler):
                             account = "reporter-demo_" + secrets.token_hex(12)
                             salt = secrets.token_hex(16)
                             stored = salt + ":" + password_hash(password, salt)
-                            db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash) VALUES (?,?,?,?,?,?)",
-                                       (username,account,name.strip(),department,username+"@"+domain,stored))
+                            mobile, title = reporter_contact(payload)
+                            db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
+                                       (username,account,name.strip(),department,username+"@"+domain,stored,mobile,title))
                         elif not account:
                             raise Invalid("credentials")
                         elif saved and saved["password_hash"]:
@@ -460,7 +471,10 @@ class Handler(BaseHTTPRequestHandler):
         if account:
             username = registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account)
             names = [registered["display_name"]]*2 if registered else ACCOUNT_NAMES[account]
-            profile = dict(username=username, names=names, department=department, email=registered["email"] if registered else None)
+            profile = dict(username=username, names=names, department=department, email=registered["email"] if registered else None,
+                           mobile=registered["mobile"] if registered else None,
+                           title=registered["job_title"] if registered else None,
+                           can_edit_contact=registered is not None)
         if self.command == "GET" and self.path == "/api/state":
             rows = db.execute("SELECT * FROM reports ORDER BY rowid DESC").fetchall() if account else []
             reports = []
@@ -477,6 +491,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "POST":
             raise LookupError()
         at = now().isoformat()
+        if self.path == "/api/profile":
+            if not registered:
+                raise PermissionError()
+            mobile, title = reporter_contact(payload)
+            db.execute("UPDATE demo_accounts SET mobile=?,job_title=? WHERE account=?", (mobile,title,account))
+            return dict(success=True)
         if self.path == "/api/create":
             s = {}
             for n in (1,3,2,4,5,6):
