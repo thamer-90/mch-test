@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from schema import DEPARTMENT_CODES, SECTIONS
+from schema import APPROVED_DEPARTMENTS, DEPARTMENT_CODES, SECTIONS
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("OVR_DB", ROOT / "ovr-demo.sqlite3"))
@@ -69,6 +69,8 @@ DEPARTMENT_NAMES = {
     "lact": (('غادة', 'Ghadah'), ('غازي', 'Ghazi')),
 }
 for index, code in enumerate(DEPARTMENT_CODES):
+    if code not in DEPARTMENT_NAMES:
+        continue
     employee = "reporter" if index == 0 else f"reporter-{index}"
     head = {0: "manager", 3: "manager-nicu"}.get(index, f"manager-{index}")
     ROLES.update({employee: index, head: index})
@@ -230,11 +232,12 @@ def manage_accounts(db, method, payload, actor, at):
     role,status,department = (payload.get("role"),payload.get("status"),payload.get("department"))
     if role not in ADMIN_ROLES or status not in ACCOUNT_STATES:
         raise Invalid("invalid")
-    if role in ("reporter","manager") and (type(department) is not int or not 0 <= department < len(DEPARTMENT_CODES)):
+    original_department = registered["department"] if registered else ROLES[target]
+    _, _, current_department, override = account_control(db, target, original_department)
+    if role in ("reporter","manager") and (type(department) is not int or (department not in APPROVED_DEPARTMENTS and department != current_department)):
         raise Invalid("invalid")
     if role in ("admin","risk"):
         department = None
-    _,_,_,override = account_control(db,target,department)
     password = payload.get("password", "")
     if not isinstance(password, str) or (password and (not 12 <= len(password) <= 128 or password == "12345678")):
         raise Invalid("admin_password_policy")
@@ -280,6 +283,8 @@ def validate(number, payload, sections):
         elif kind in ("select", "multi"):
             values = value if kind == "multi" else [value]
             if not isinstance(values, list) or any(type(x) is not int or not 0 <= x < len(options) for x in values):
+                raise Invalid("invalid")
+            if number == 1 and key in ("reporting", "responding", "involved") and any(x not in APPROVED_DEPARTMENTS for x in values):
                 raise Invalid("invalid")
             if number == 9 and len(values) > 3:
                 raise Invalid("factors")
@@ -463,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
             file, content = STATIC[self.path]
             return self.send((ROOT / file).read_bytes(), content=content)
         if self.path == "/api/schema":
-            return self.send(dict(sections=SECTIONS, email_domains=EMAIL_DOMAINS))
+            return self.send(dict(sections=SECTIONS, email_domains=EMAIL_DOMAINS, departments=APPROVED_DEPARTMENTS))
         self.dispatch({})
 
     def do_POST(self):
@@ -510,7 +515,7 @@ class Handler(BaseHTTPRequestHandler):
                             if len(password) < 8 or password == "12345678":
                                 raise Invalid("password_policy")
                             name, department = payload.get("name"), payload.get("department")
-                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or not 0 <= department < len(DEPARTMENT_CODES):
+                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or department not in APPROVED_DEPARTMENTS:
                                 raise Invalid("invalid")
                             account = "reporter-demo_" + secrets.token_hex(12)
                             stored = stored_password(password)
