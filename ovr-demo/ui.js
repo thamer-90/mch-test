@@ -7,11 +7,11 @@ const t = (ar, en) => lang ? en : ar;
 const tr = pair => pair[lang];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const field = (n,k) => schema.sections[n].fields.find(f => f.key === k);
-const actionFields = {assess:[7,8,9,12],review:[10,11],release:[11],return:[16],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
+const actionFields = {assess:[7,8,9,12],review:[10,11],return:[16],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
 const stages = {
   intake:["مراجعة وتدقيق إدارة المخاطر","Risk Management intake"],
   assessment:["التقييم الأولي","Initial assessment"],review:["مراجعة المخاطر","Risk review"],
-  response:["خطة منع التكرار","Prevention plan"],release:["إرسال الرد","Feedback release"],
+  response:["خطة منع التكرار","Prevention plan"],
   feedback:["تأكيد مراجعة الرد","Feedback review"],closed:["مغلق","Closed"],returned:["مسترجع","Returned"]
 };
 const actions = {
@@ -19,7 +19,6 @@ const actions = {
   route:["إحالة لرئيس القسم بعد التدقيق","Refer to department head after screening"],
   receive:["تأكيد استلام البلاغ","Acknowledge receipt"],assess:["إرسال التقييم","Submit assessment"],
   review:["اعتماد التقييم وإحالة البلاغ","Approve and route"],respond:["إرسال خطة منع التكرار","Submit prevention plan"],
-  release:["إتاحة الرد للمُبلّغ ومديره","Release feedback to reporter and manager"],
   "reporter-feedback":["إرسال مراجعة المُبلّغ","Submit reporter feedback"],
   "manager-feedback":["إرسال مراجعة المدير","Submit manager feedback"],close:["إغلاق البلاغ","Close report"]
 };
@@ -487,7 +486,7 @@ function configureForm(submit) {
     for (const el of form.querySelectorAll("[data-field]")) {
       const [n,k]=el.dataset.field.split(".");
       const f=field(n,k);
-      if (f.kind!=="multi" && f.kind!=="check") el.required=!wrap(n,k).hidden && !section(n).hidden && (f.required || (activeAction==="release" && n==="11" && k==="reply") || (k==="comments" && val(n,"satisfied")?.value==="1"));
+      if (f.kind!=="multi" && f.kind!=="check") el.required=!wrap(n,k).hidden && !section(n).hidden && (f.required || (k==="comments" && val(n,"satisfied")?.value==="1"));
     }
     const matrix=document.querySelector("#matrix");
     if (matrix) {
@@ -661,7 +660,7 @@ function sectionSummary(n,record,r) {
   return '<section class="panel summary"><h2><b>'+n+'</b> '+tr(schema.sections[n].label)+'</h2><dl>'+values+'</dl>'+(!(values||extra)?'<p class="muted">—</p>':"")+extra+'</section>';
 }
 function workflow(r) {
-  const order=r.workflow===2 ? ["intake","assessment","review","response","release","feedback","closed"] : Object.keys(stages).filter(step=>!["intake","returned"].includes(step));
+  const order=r.workflow===2 ? ["intake","assessment","review","response","feedback","closed"] : Object.keys(stages).filter(step=>!["intake","returned"].includes(step));
   if (r.stage==="returned") return "";
   const index=order.indexOf(r.stage);
   const responsibleDepartment=r.sections["1"]?.[r.stage==="response"?"responding":"reporting"];
@@ -670,7 +669,7 @@ function workflow(r) {
   const next={
     intake:t("إدارة المخاطر","Risk Management"),
     assessment:departmentHead, review:t("إدارة المخاطر","Risk Management"),
-    response:departmentHead, release:t("إدارة المخاطر","Risk Management"),
+    response:departmentHead,
     feedback:t("المُبلّغ والمدير المباشر، ثم إدارة المخاطر للإغلاق","Reporter and direct manager, then Risk Management for closure")
   };
   return '<section class="panel workflow"><h2>'+t("مسار البلاغ","Report workflow")+'</h2><ol>'+
@@ -695,7 +694,7 @@ function detail() {
   r.actions.forEach((action,i)=>on("action-"+i,"click",async ()=>{
     activeAction=action;
     const area=document.querySelector("#action-area");
-    if (!actionFields[action] || (r.workflow===2 && action==="close") || (r.workflow!==2 && action==="release")) {
+    if (!actionFields[action] || (r.workflow===2 && action==="close")) {
       area.innerHTML='<div class="panel">'+button(t("تأكيد الإجراء","Confirm action"),"confirm")+'</div>';
       on("confirm","click",()=>save(action));
     } else {
