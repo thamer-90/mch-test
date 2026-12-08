@@ -91,7 +91,6 @@ function render() {
   accountButton.setAttribute("aria-controls","account-menu");
   accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+
     button(t("حسابي","My account"),"open-account","outline")+
-    (state.profile?.role==="admin"?button(t("إدارة النظام","Administration"),"open-admin","outline"):"")+
     button(t("تسجيل الخروج","Sign out"),"quick-logout","outline")+'</div>');
   const accountMenu=document.querySelector("#account-menu");
   const allowLeave=()=>current!=="new" || window.confirm(t("مغادرة البلاغ دون حفظ المسودة؟","Leave without saving this draft?"));
@@ -100,7 +99,6 @@ function render() {
     accountButton.setAttribute("aria-expanded",String(!accountMenu.hidden));
   };
   accountMenu.onkeydown=e=>{if(e.key==="Escape"){accountMenu.hidden=true;accountButton.setAttribute("aria-expanded","false");accountButton.focus();}};
-  on("open-admin","click",()=>{if(allowLeave()){current="admin";render();}});
   on("open-account","click",()=>{if(allowLeave()){current="account";render();}});
   const isDraft=loggedIn && current==="new";
   const side=isDraft?'<aside class="draft-sidebar">'+button(t("إلغاء البلاغ","Cancel report"),"cancel-draft","cancel-draft")+'</aside>':"";
@@ -124,7 +122,7 @@ function render() {
   else if (current === "track") track();
   else if (current === "receipt") receipt();
   else if (current==="register" && !loggedIn) register();
-  else if ((current==="admin" || state.profile?.needs_setup) && state.profile?.role==="admin") administration();
+  else if ((current==="home" || state.profile?.needs_setup) && state.profile?.role==="admin") administration();
   else if (current==="account" && loggedIn) myAccount();
   else if (loggedIn) overview();
   else login();
@@ -206,14 +204,18 @@ function myAccount() {
 }
 async function administration() {
   const page=document.querySelector("#page");
-  page.innerHTML=heading(t("إدارة النظام","System administration"),t("طلبات التسجيل والحسابات والصلاحيات","Registration requests, accounts, and permissions"))+
-    '<section class="panel registration"><h2>'+t("تغيير كلمة مرور الأدمن","Change admin password")+'</h2><form id="admin-password" class="access-card">'+
+  page.innerHTML='<div class="admin-dashboard"><section class="admin-hero"><div><h1>'+t("لوحة إدارة النظام","Administration dashboard")+'</h1><p>'+t("طلبات التسجيل وحسابات الموظفين والصلاحيات","Registration requests, employee accounts and permissions")+'</p></div>'+
+    (state.profile.needs_setup?"":button(t("إدارة البلاغات","Manage reports"),"admin-reports","outline"))+'</section>'+
+    '<details class="panel registration admin-security"><summary>'+t("تغيير كلمة مرور الأدمن","Change admin password")+'</summary><form id="admin-password" class="access-card">'+
     '<label>'+t("كلمة المرور الحالية","Current password")+'<input name="current" type="password" autocomplete="current-password" required></label>'+
     '<label>'+t("كلمة المرور الجديدة","New password")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>'+
-    '<button type="submit">'+t("حفظ كلمة المرور","Save password")+'</button></form></section>'+
-    '<section class="panel"><h2>'+t("الحسابات","Accounts")+'</h2><label>'+t("بحث بالاسم أو اليوزر أو البريد","Search by name, username, or email")+
-    '<input id="admin-search" type="search"></label><div id="admin-list"></div></section><section class="panel"><h2>'+
-    t("آخر تغييرات الحسابات","Recent account changes")+'</h2><div id="admin-audit"></div></section>';
+    '<button type="submit">'+t("حفظ كلمة المرور","Save password")+'</button></form></details>'+
+    '<div id="admin-stats" class="admin-stats"></div><section class="panel admin-directory"><div class="admin-title"><h2>'+t("دليل الحسابات","Account directory")+'</h2><span id="admin-count" role="status"></span></div>'+
+    '<div class="admin-filters"><label>'+t("البحث بالاسم أو المستخدم أو البريد","Search by name, username or email")+'<input id="admin-search" type="search"></label>'+
+    '<label>'+t("الدور","Role")+'<select id="admin-role"></select></label><label>'+t("الحالة","Status")+'<select id="admin-status"></select></label></div>'+
+    '<div id="admin-list">'+t("جارٍ تحميل الحسابات…","Loading accounts…")+'</div></section><details class="panel admin-audit"><summary>'+
+    t("سجل تغييرات الحسابات","Account activity")+'</summary><div id="admin-audit"></div></details></div>';
+  on("admin-reports","click",()=>{current="admin-reports";render();});
   on("admin-password","submit",async e=>{
     e.preventDefault();
     const values=new FormData(e.target);
@@ -224,7 +226,9 @@ async function administration() {
   });
   if (state.profile.needs_setup) {
     page.querySelector("#admin-list").closest("section").hidden=true;
-    page.querySelector("#admin-audit").closest("section").hidden=true;
+    page.querySelector(".admin-audit").hidden=true;
+    page.querySelector("#admin-stats").hidden=true;
+    page.querySelector(".admin-security").open=true;
     notice(t("غيّر كلمة المرور المؤقتة لفتح لوحة الإدارة.","Change the temporary password to unlock administration."));
     return;
   }
@@ -237,15 +241,34 @@ async function administration() {
   };
   const options=(keys,value)=>keys.map(key=>'<option value="'+key+'"'+(key===value?" selected":"")+'>'+labels[key]+'</option>').join("");
   const departments=field(1,"reporting").choices;
+  const roles=["reporter","manager","risk","admin"];
+  const statuses=["pending","active","disabled"];
+  const roleFilter=page.querySelector("#admin-role");
+  const statusFilter=page.querySelector("#admin-status");
+  const all='<option value="">'+t("الكل","All")+'</option>';
+  roleFilter.innerHTML=all+options(roles);
+  statusFilter.innerHTML=all+options(statuses);
+  const stats=page.querySelector("#admin-stats");
+  const count=page.querySelector("#admin-count");
   let data;
   const draw=()=>{
     const query=search.value.trim().toLowerCase();
-    const accounts=data.accounts.filter(a=>[a.username,tr(a.names),a.email||""].some(value=>value.toLowerCase().includes(query)));
+    const accounts=data.accounts.filter(a=>
+      (!roleFilter.value||a.role===roleFilter.value) && (!statusFilter.value||a.status===statusFilter.value) &&
+      [a.username,tr(a.names),a.email||""].some(value=>value.toLowerCase().includes(query))
+    ).sort((a,b)=>statuses.indexOf(a.status)-statuses.indexOf(b.status)||tr(a.names).localeCompare(tr(b.names)));
+    count.textContent=t("عدد النتائج: ","Results: ")+accounts.length;
+    stats.innerHTML=statuses.map(status=>'<button type="button" class="admin-stat '+status+'" data-status="'+status+'" aria-pressed="'+(statusFilter.value===status)+'"><span>'+
+      labels[status]+'</span><strong>'+data.accounts.filter(a=>a.status===status).length+'</strong></button>').join("");
     list.innerHTML=accounts.length?accounts.map(a=>{
-      const identity='<summary><strong>'+esc(tr(a.names))+'</strong> · <bdi>'+esc(a.username)+'</bdi> · '+esc(labels[a.status])+'</summary>';
-      if(a.protected || a.username===state.profile.username) return '<details class="panel">'+identity+'<p>'+esc(labels[a.role])+'</p></details>';
-      return '<details class="panel">'+identity+'<form class="access-card admin-account" data-username="'+esc(a.username)+'">'+
-        (a.email?'<p><bdi>'+esc(a.email)+'</bdi></p>':"")+
+      const editable=!a.protected && a.username!==state.profile.username;
+      const dept=a.department==null?"—":tr(departments[a.department])||"—";
+      const identity='<span class="admin-person"><strong>'+esc(tr(a.names))+'</strong><small><bdi>'+esc(a.username)+'</bdi>'+
+        (a.email?' · <bdi>'+esc(a.email)+'</bdi>':"")+'</small></span><span class="admin-dept">'+esc(dept)+'</span><span class="admin-role">'+esc(labels[a.role])+
+        '</span><span class="admin-state '+a.status+'">'+esc(labels[a.status])+'</span>';
+      if(!editable) return '<div class="admin-row"><div class="admin-row-grid">'+identity+'<small>'+t("حساب محمي","Protected")+'</small></div></div>';
+      return '<details class="admin-row"><summary class="admin-row-grid">'+identity+'<span class="admin-row-edit">'+t("تعديل","Edit")+
+        '</span></summary><form class="admin-edit admin-account" data-username="'+esc(a.username)+'">'+
         '<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk","admin"],a.role)+'</select></label>'+
         '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
         '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
@@ -261,8 +284,22 @@ async function administration() {
     data=await api("admin/accounts");
     if(!list.isConnected) return;
     draw();
-  } catch(err) {notice(tr(errors[err.message]||errors.network),true);return;}
+  } catch(err) {
+    if(!list.isConnected) return;
+    list.textContent=t("تعذّر تحميل الحسابات.","Could not load accounts.");
+    notice(tr(errors[err.message]||errors.network),true);
+    return;
+  }
   search.addEventListener("input",draw);
+  roleFilter.addEventListener("change",draw);
+  statusFilter.addEventListener("change",draw);
+  stats.addEventListener("click",e=>{
+    const tile=e.target.closest("[data-status]");
+    if(!tile) return;
+    statusFilter.value=statusFilter.value===tile.dataset.status?"":tile.dataset.status;
+    draw();
+    [...stats.querySelectorAll("button")].find(button=>button.dataset.status===tile.dataset.status)?.focus();
+  });
   list.addEventListener("submit",async e=>{
     e.preventDefault();
     const form=e.target;
