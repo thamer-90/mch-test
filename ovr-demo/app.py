@@ -118,7 +118,7 @@ def connect():
     return db
 
 
-EMAIL_DOMAINS = ('hcc.med.sa', 'moh.gov.sa')
+EMAIL_DOMAINS = ('hhc.med.sa', 'moh.gov.sa')
 USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 
 
