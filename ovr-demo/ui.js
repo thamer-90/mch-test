@@ -240,7 +240,7 @@ function overview() {
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
     (state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
       chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
-  on("inbox-new","click",()=>{current="new";render();});
+  on("inbox-new","click",()=>{current="new";render();window.scrollTo(0,0);});
   on("track","click",()=>{ current="track"; render(); });
   groups.forEach(([key])=>on("filter-"+key,"click",()=>{
     reportFilter=key;
@@ -310,9 +310,10 @@ function fieldHTML(n,f,v) {
 function filters() {
   return '<div class="quick wide"><button type="button" data-filter="all">'+t("الكل","All")+'</button><button type="button" data-filter="10">'+t("الولادة","Labor & delivery")+'</button><button type="button" data-filter="6">'+t("الأدوية","Medication")+'</button><button type="button" data-filter="8">'+t("السقوط","Falls")+'</button><button type="button" data-filter="28">'+t("هوية المريض أو المولود","Patient / newborn ID")+'</button></div>';
 }
-function formHTML(numbers, values, label) {
-  return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend><b>'+n+'</b> '+tr(schema.sections[n].label)+'</legend><div class="fields">'+
+function formHTML(numbers, values, label, numbered=true) {
+  return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend>'+(numbered?'<b>'+n+'</b> ':"")+tr(schema.sections[n].label)+'</legend><div class="fields">'+
     (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
+    (n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
     (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
 function configureForm(submit) {
@@ -326,6 +327,7 @@ function configureForm(submit) {
       const hasPerson=["0","1"].includes(val(3,"type").value);
       const personType=val(2,"setting").value;
       show(section(2),hasPerson);
+      show(form.querySelector("#person-section-hint"),hasPerson);
       const patient=["0","1"].includes(personType);
       show(wrap(2,"mrn"),patient);
       show(wrap(2,"employee_number"),personType==="2");
@@ -438,12 +440,12 @@ function matrixHTML(i,l,showTable=false) {
 function create() {
   const reporter=state.account?.startsWith("reporter");
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
-    formHTML([1,2,3,4,5,6],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter,email:state.profile?.email||undefined}},t("إرسال البلاغ","Submit report"));
+    formHTML([3,2,1,4,6,5],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter,email:state.profile?.email||undefined}},t("إرسال البلاغ","Submit report"),false);
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
   configureForm(async data=>{
     if (!reporter) data[5]={...data[5],anonymous:true};
     tracking=await api("create",data);
-    current="receipt";render();
+    current="receipt";render();window.scrollTo(0,0);
   });
 }
 function receipt() {
