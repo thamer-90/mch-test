@@ -27,6 +27,77 @@ for code, ar, en in (
     DEPARTMENT_CODES.append(code)
     DEPTS.append([ar, en])
 
+# Keep existing department indices stable for stored reports and account routing.
+APPROVED_DEPARTMENTS = []
+for code, ar, en in (
+    ("his", "المعلوماتية الصحية والأنظمة", "HIS"),
+    ("it", "الدعم الفني والشبكات", "IT"),
+    ("fm", "الصيانة العامة", "General Maintenance"),
+    ("safe", "قسم السلامة", "Safety Department"),
+    ("sec", "قسم الأمن", "Security Department"),
+    ("public", "الخدمات العامة", "Public Services"),
+    ("trans", "الحركة", "Movement"),
+    ("housing", "الإسكان", "Housing"),
+    ("central", "السنترال", "Central"),
+    ("lau", "المغسلة", "Laundry"),
+    ("revenue", "تنمية الإيرادات", "Revenue Development"),
+    ("religious", "الإرشاد الديني", "Religious Guidance"),
+    ("phm", "الرعاية الصيدلية", "Pharmacy Care"),
+    ("food", "خدمات التغذية", "Nutrition Services"),
+    ("psych", "الخدمة النفسية", "Psychological Service"),
+    ("nut", "التغذية السريرية", "Clinical Nutrition"),
+    ("rad", "قسم الأشعة", "Radiology Department"),
+    ("lab", "قسم المختبر وبنك الدم", "Laboratory and Blood Bank Department"),
+    ("hr", "خدمات الموارد البشرية", "HR Services"),
+    ("attendance", "انتظام دوام الموظفين", "Staff Regularity"),
+    ("contract", "التعاقد والتشغيل الذاتي", "Contracting and Self-employment"),
+    ("edu", "الشؤون الأكاديمية والتدريب", "Academic Affairs and Training"),
+    ("obg", "قسم النساء والولادة", "Obstetrics and Gynecology Department"),
+    ("icu", "قسم العناية المركزة كبار", "Intensive Care Department"),
+    ("nicu", "قسم عناية حديثي الولادة", "Newborn Intensive Care Department"),
+    ("anes", "قسم التخدير", "Department of Anesthesiology"),
+    ("ambulance", "قسم الإسعاف والطوارئ", "Ambulance and Emergency Department"),
+    ("reports", "التقارير", "Reports"),
+    ("stats", "الإحصاء", "Statistics"),
+    ("medicalcoord", "التنسيق الطبي وأهلية العلاج", "Medical Coordination and Treatment Eligibility"),
+    ("patientservices", "خدمات المرضى", "Patient Services"),
+    ("pregnursing", "تمريض قسم الحوامل", "Pregnancy Department Nursing"),
+    ("ldr", "تمريض قسم كشك الولادة", "Delivery Room Nursing"),
+    ("or", "تمريض قسم العمليات", "Operations Nursing"),
+    ("postopnursing", "تمريض قسم ما بعد العمليات", "Post-operative Department Nursing"),
+    ("ernursing", "تمريض قسم الطوارئ", "Emergency Department Nursing"),
+    ("director", "مكتب المدير", "Director Office"),
+    ("clinicalreview", "المراجعة الإكلينيكية", "Clinical Review"),
+    ("legal", "الشؤون القانونية والالتزام", "Legal Compliance"),
+    ("ipc", "مكافحة العدوى", "Infection Control"),
+    ("communications", "التواصل المؤسسي", "Corporate Communication"),
+    ("kpls", "قسم تطوير ومتابعة الأنظمة (برنامج أداء KPLS)", "Development and Follow-up Department (KPLS Performance Program)"),
+    ("qual", "قسم الجودة", "Quality Department"),
+    ("medwarehouse", "المستودعات الطبية", "Medical Warehouses"),
+    ("pedward", "قسم تنويم جراحة الأطفال", "PEDIA SURGERY WARD"),
+    ("picu", "عناية الأطفال", "PICU"),
+    ("per", "طوارئ الأطفال", "PEDIA EMERGENCY"),
+    ("pediaoutpatient", "العيادات الخارجية للأطفال", "Pedia Outpatient Department"),
+    ("nb", "قسم الحضانة", "Neonatal Department"),
+    ("lact", "قسم الرضاعة الطبيعية", "Breastfeeding"),
+    ("virtual", "العيادات الافتراضية", "VIRTUAL CLINIC"),
+    ("daysurgery", "جراحة اليوم الواحد", "DAY SURGERY WARD"),
+    ("dental", "قسم الأسنان", "Dental Department"),
+    ("ps", "قسم جراحة الأطفال - doctor", "Pediatric Surgery Department - Doctor"),
+    ("oer", "قسم طوارئ النساء - doctor", "Obstetric Emergency Department - Doctor"),
+    ("pederdoctor", "قسم طوارئ الأطفال - doctor", "Pediatric Emergency Department - Doctor"),
+    ("ped", "برنامج طب الأطفال", "Pediatrics Program"),
+    ("medical", "قسم باطنية", "MEDICAL"),
+    ("pedopd", "عيادات الأطفال (OPD)", "Pediatric Clinics (OPD)"),
+    ("ent", "قسم الأنف والأذن والحنجرة", "ENT"),
+):
+    if code not in DEPARTMENT_CODES:
+        DEPARTMENT_CODES.append(code)
+        DEPTS.append([ar, en])
+    index = DEPARTMENT_CODES.index(code)
+    DEPTS[index] = [ar, en]
+    APPROVED_DEPARTMENTS.append(index)
+
 CATEGORIES = options("مكافحة العدوى|Infection Control;الصحة المهنية|Occupational Health;النظافة|Housekeeping;العلاج الوريدي|Intravenous;إصابات الضغط|Pressure Injury;سلامة الجلد|Skin Integrity;الأدوية|Medication;التواصل|Communication;السقوط|Falls;العلاج الإشعاعي|Radiation Treatment;المخاض والولادة|Labor and Delivery;الإمداد|Supply Chain;المغسلة|Laundry;الأحداث الجسيمة|Sentinel Events;الأمن|Security;السلوك|Behavior;الموظفون|Staff Issues;إدارة رعاية المريض|Patient Care Management;المختبر|Laboratory;الإجراءات|Procedural;الأجهزة الطبية|Medical Equipment;صيانة المرافق|Facility Maintenance;البيئة والسلامة|Environment and Safety;الإقامة|Accommodation;تقنية المعلومات|Information Technology;التصوير الطبي والتشخيص|Medical Imaging and Diagnostics;خدمات الطعام|Food Service;التغذية السريرية|Clinical Nutrition;الهوية والتوثيق والموافقة|ID / Documentation / Consent")
 TYPES = options("حادثة|Incident;حدث جسيم|Sentinel Event;حدث واجب الإبلاغ|Reportable Event;حادثة وشيكة|Near Miss;ظرف غير آمن|Unsafe Condition")
 FACTORS = options("عوامل المريض|Patient;المهام والتقنية|Task and Technology;الفرد والموظف|Individual Staff;الفريق|Team;بيئة العمل|Work Environment;الإدارة والتنظيم|Organization and Management;السياق المؤسسي|Institutional Context")
