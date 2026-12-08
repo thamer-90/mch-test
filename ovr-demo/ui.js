@@ -313,7 +313,7 @@ function filters() {
 function formHTML(numbers, values, label) {
   return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend><b>'+n+'</b> '+tr(schema.sections[n].label)+'</legend><div class="fields">'+
     (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
-    (n===12?'<div class="wide" id="matrix"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
+    (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
 function configureForm(submit) {
   const form=document.querySelector("#ovr-form");
@@ -337,7 +337,7 @@ function configureForm(submit) {
     const matrix=document.querySelector("#matrix");
     if (matrix) {
       const i=val(12,"impact").value, l=val(12,"likelihood").value;
-      matrix.innerHTML=matrixHTML(i,l);
+      matrix.innerHTML=matrixHTML(i,l,selected?.role==="risk");
     }
   };
   const syncTime=container=>{
@@ -414,10 +414,12 @@ function configureForm(submit) {
     finally { save.disabled=false; }
   });
 }
-function matrixHTML(i,l) {
+function matrixHTML(i,l,showTable=false) {
   const result=i!=="" && l!=="" ? (+i+1)*(+l+1) : 0;
   const [color,label]=scoreInfo(result);
-  return (result?'<p><span class="pill '+color+'">'+result+' · '+label+'</span></p>':'') +
+  const summary=result?'<p><strong>'+t("درجة الأثر","Impact score")+' – </strong><span class="pill '+color+'">'+t("خطورة "+label,label+" risk")+' '+result+'</span></p>':"";
+  if (!showTable) return summary;
+  return summary +
     '<table class="matrix"><thead><tr><th>'+t("الأثر / الاحتمالية","Impact / Likelihood")+'</th>'+
     field(12,"likelihood").choices.map(c=>'<th>'+tr(c)+'</th>').join("")+'</tr></thead><tbody>'+
     [4,3,2,1,0].map(row=>'<tr><th>'+tr(field(12,"impact").choices[row])+'</th>'+[0,1,2,3,4].map(col=>{
@@ -500,7 +502,7 @@ function sectionSummary(n,record,r) {
   let extra="";
   if (n===5) extra='<div><dt>'+t("تاريخ البلاغ","Report date")+'</dt><dd>'+dateTime(r.created)+'</dd></div>';
   if (n===11) extra='<div><dt>'+t("حالة الإغلاق","Closure status")+'</dt><dd>'+tr(stages[r.stage])+'</dd></div>'+deadlineHTML(r);
-  if (n===12 && record) extra=matrixHTML(String(record.impact),String(record.likelihood));
+  if (n===12 && record) extra=matrixHTML(String(record.impact),String(record.likelihood),r.role==="risk");
   return '<section class="panel summary"><h2><b>'+n+'</b> '+tr(schema.sections[n].label)+'</h2><dl>'+values+'</dl>'+(!(values||extra)?'<p class="muted">—</p>':"")+extra+'</section>';
 }
 function workflow(r) {
