@@ -304,8 +304,6 @@ def validate(number, payload, sections):
                 if kind == "date" and parsed.date() > now().date():
                     raise Invalid("dates")
             result[key] = value.strip()
-    if number in (14, 15) and result["satisfied"] == 1 and not result.get("comments"):
-        raise Invalid("required")
     return result
 
 
@@ -439,7 +437,7 @@ def view(row, s, role, timeline):
     if role == "owner" and "13" in visible:
         visible["13"] = {k:v for k,v in visible["13"].items() if k in ("immediate","planned")}
     return dict(id=row["id"], stage=row["stage"], sections=visible,
-                created=timeline["create"], workflow=timeline.get("workflow",1), role=role, actions=actions_for(row,s,role,timeline),
+                created=timeline["create"], closed_at=timeline.get("close") if row["stage"] == "closed" else None, workflow=timeline.get("workflow",1), role=role, actions=actions_for(row,s,role,timeline),
                 score=score(s) if role in ("risk","manager","admin") else None,
                 deadlines=deadlines(s,timeline) if row["stage"] != "returned" and role in ("risk","manager","admin") else {})
 
@@ -677,7 +675,15 @@ class Handler(BaseHTTPRequestHandler):
         elif action != "receive":
             transitions = CURRENT_ACTIONS if timeline.get("workflow") == 2 else ACTIONS
             _, _, fields, stage = transitions[action]
+            combined = timeline.get("workflow") == 2 and s["1"]["reporting"] == s["1"]["responding"]
+            if action == "assess" and combined:
+                fields = (7, 13, 8, 9, 12)
+            if action == "review" and combined and "13" in s:
+                stage = "feedback"
+                timeline["release"] = at
             for n in fields:
+                if action == "review" and n == 12 and "12" in s and payload.get("edit_matrix") is not True:
+                    continue
                 section = validate(n,payload,s)
                 if action == "close" and (any(s[k]["satisfied"] == 1 for k in ("14","15"))) and not section.get("notes"):
                     raise Invalid("required")
@@ -690,6 +696,8 @@ class Handler(BaseHTTPRequestHandler):
                 stage = row["stage"]
         if action == "route":
             timeline["receive"] = at
+        if action == "assess" and "13" in s:
+            timeline["respond"] = at
         timeline[action] = at
         db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
         db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))
