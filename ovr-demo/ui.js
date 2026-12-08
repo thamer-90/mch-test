@@ -24,6 +24,9 @@ const actions = {
   "manager-feedback":["إرسال مراجعة المدير","Submit manager feedback"],close:["إغلاق البلاغ","Close report"]
 };
 const errors = {
+  account_pending:["حسابك بانتظار موافقة مسؤول النظام.","Your account is awaiting administrator approval."],
+  account_disabled:["الحساب معطّل. تواصل مع مسؤول النظام.","This account is disabled. Contact the administrator."],
+  admin_password_policy:["استخدم كلمة مرور خاصة من ١٢ خانة على الأقل للحساب الذي تديره أو عند تغييرها.","Use a dedicated password of at least 12 characters when setting or changing a password."],
   tracking_retry:["محاولات التتبّع كثيرة. حاول بعد ساعة.","Too many tracking attempts. Try again in an hour."],
   email_domain:["اختر نطاق البريد الوظيفي.","Select a work email domain."],
   password_policy:["اختر كلمة مرور من 8 خانات على الأقل، مختلفة عن كلمة المرور التجريبية.","Choose a password of at least 8 characters, different from the demo password."],
@@ -88,6 +91,7 @@ function render() {
   accountButton.setAttribute("aria-controls","account-menu");
   accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+
     button(t("حسابي","My account"),"open-account","outline")+
+    (state.profile?.role==="admin"?button(t("إدارة النظام","Administration"),"open-admin","outline"):"")+
     button(t("تسجيل الخروج","Sign out"),"quick-logout","outline")+'</div>');
   const accountMenu=document.querySelector("#account-menu");
   const allowLeave=()=>current!=="new" || window.confirm(t("مغادرة البلاغ دون حفظ المسودة؟","Leave without saving this draft?"));
@@ -96,6 +100,7 @@ function render() {
     accountButton.setAttribute("aria-expanded",String(!accountMenu.hidden));
   };
   accountMenu.onkeydown=e=>{if(e.key==="Escape"){accountMenu.hidden=true;accountButton.setAttribute("aria-expanded","false");accountButton.focus();}};
+  on("open-admin","click",()=>{if(allowLeave()){current="admin";render();}});
   on("open-account","click",()=>{if(allowLeave()){current="account";render();}});
   const isDraft=loggedIn && current==="new";
   const side=isDraft?'<aside class="draft-sidebar">'+button(t("إلغاء البلاغ","Cancel report"),"cancel-draft","cancel-draft")+'</aside>':"";
@@ -119,16 +124,17 @@ function render() {
   else if (current === "track") track();
   else if (current === "receipt") receipt();
   else if (current==="register" && !loggedIn) register();
+  else if ((current==="admin" || state.profile?.needs_setup) && state.profile?.role==="admin") administration();
   else if (current==="account" && loggedIn) myAccount();
   else if (loggedIn) overview();
   else login();
 }
-function roleLabel(account) {
-  if (account==="risk") return t("إدارة المخاطر","Risk Management");
-  const department=tr(field(1,"reporting").choices[account===state.account?state.profile.department:schema.roles[account]]);
-  return account.startsWith("manager")
-    ? t("رئيس قسم "+department,"Head of "+department)
-    : t("موظفة قسم "+department,department+" employee");
+function roleLabel() {
+  const role=state.profile.role;
+  if(role==="admin") return t("مسؤول النظام","System Administrator");
+  if(role==="risk") return t("إدارة المخاطر","Risk Management");
+  const department=tr(field(1,"reporting").choices[state.profile.department]);
+  return role==="manager"?t("رئيس قسم "+department,"Head of "+department):t("موظف قسم "+department,department+" employee");
 }
 function profile(account) {
   const name=tr(state.profile.names);
@@ -198,6 +204,83 @@ function myAccount() {
     } finally { save.disabled=false; }
   });
 }
+async function administration() {
+  const page=document.querySelector("#page");
+  page.innerHTML=heading(t("إدارة النظام","System administration"),t("طلبات التسجيل والحسابات والصلاحيات","Registration requests, accounts, and permissions"))+
+    '<section class="panel registration"><h2>'+t("تغيير كلمة مرور الأدمن","Change admin password")+'</h2><form id="admin-password" class="access-card">'+
+    '<label>'+t("كلمة المرور الحالية","Current password")+'<input name="current" type="password" autocomplete="current-password" required></label>'+
+    '<label>'+t("كلمة المرور الجديدة","New password")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>'+
+    '<button type="submit">'+t("حفظ كلمة المرور","Save password")+'</button></form></section>'+
+    '<section class="panel"><h2>'+t("الحسابات","Accounts")+'</h2><label>'+t("بحث بالاسم أو اليوزر أو البريد","Search by name, username, or email")+
+    '<input id="admin-search" type="search"></label><div id="admin-list"></div></section><section class="panel"><h2>'+
+    t("آخر تغييرات الحسابات","Recent account changes")+'</h2><div id="admin-audit"></div></section>';
+  on("admin-password","submit",async e=>{
+    e.preventDefault();
+    const values=new FormData(e.target);
+    await api("admin/password",{current:values.get("current"),password:values.get("password")});
+    current="home";
+    await refresh();
+    notice(t("تغيّرت كلمة المرور. سجّل الدخول بالكلمة الجديدة.","Password changed. Sign in with the new password."));
+  });
+  if (state.profile.needs_setup) {
+    page.querySelector("#admin-list").closest("section").hidden=true;
+    page.querySelector("#admin-audit").closest("section").hidden=true;
+    notice(t("غيّر كلمة المرور المؤقتة لفتح لوحة الإدارة.","Change the temporary password to unlock administration."));
+    return;
+  }
+  const list=page.querySelector("#admin-list");
+  const audit=page.querySelector("#admin-audit");
+  const search=page.querySelector("#admin-search");
+  const labels={
+    reporter:t("مُبلّغ","Reporter"),manager:t("رئيس قسم","Department head"),risk:t("إدارة المخاطر","Risk Management"),admin:t("أدمن","Administrator"),
+    pending:t("بانتظار الموافقة","Pending"),active:t("مفعّل","Active"),disabled:t("معطّل","Disabled")
+  };
+  const options=(keys,value)=>keys.map(key=>'<option value="'+key+'"'+(key===value?" selected":"")+'>'+labels[key]+'</option>').join("");
+  const departments=field(1,"reporting").choices;
+  let data;
+  const draw=()=>{
+    const query=search.value.trim().toLowerCase();
+    const accounts=data.accounts.filter(a=>[a.username,tr(a.names),a.email||""].some(value=>value.toLowerCase().includes(query)));
+    list.innerHTML=accounts.length?accounts.map(a=>{
+      const identity='<summary><strong>'+esc(tr(a.names))+'</strong> · <bdi>'+esc(a.username)+'</bdi> · '+esc(labels[a.status])+'</summary>';
+      if(a.protected || a.username===state.profile.username) return '<details class="panel">'+identity+'<p>'+esc(labels[a.role])+'</p></details>';
+      return '<details class="panel">'+identity+'<form class="access-card admin-account" data-username="'+esc(a.username)+'">'+
+        (a.email?'<p><bdi>'+esc(a.email)+'</bdi></p>':"")+
+        '<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk","admin"],a.role)+'</select></label>'+
+        '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
+        '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
+        departments.map((name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>').join("")+'</select></label>'+
+        '<label>'+t("كلمة مرور جديدة (اختياري)","New password (optional)")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>'+
+        '<button>'+t("حفظ الحساب","Save account")+'</button></form></details>';
+    }).join(""):'<p>'+t("لا توجد نتائج.","No results.")+'</p>';
+    audit.innerHTML=data.audit.map(item=>'<p><bdi>'+esc(item.target)+'</bdi> · '+esc(labels[item.role])+' · '+esc(labels[item.status])+
+      ' · '+esc(dateTime(item.at))+(item.password_reset?' · '+t("تغيير كلمة المرور","Password changed"):"")+'</p>').join("") ||
+      '<p>'+t("لا توجد تغييرات بعد.","No changes yet.")+'</p>';
+  };
+  try {
+    data=await api("admin/accounts");
+    if(!list.isConnected) return;
+    draw();
+  } catch(err) {notice(tr(errors[err.message]||errors.network),true);return;}
+  search.addEventListener("input",draw);
+  list.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const form=e.target;
+    const values=new FormData(form);
+    const account=data.accounts.find(a=>a.username===form.dataset.username);
+    const role=values.get("role"),status=values.get("status"),department=values.get("department");
+    if(!window.confirm(t("حفظ صلاحيات "+account.username+"؟ سيحتاج لتسجيل الدخول مجددًا.","Save permissions for "+account.username+"? They will need to sign in again."))) return;
+    const save=form.querySelector("button");
+    save.disabled=true;
+    try {
+      await api("admin/accounts",{username:account.username,role,status,department:department===""?null:Number(department),password:values.get("password")});
+      data=await api("admin/accounts");draw();
+      notice(t("تم حفظ الحساب.","Account saved."));
+    } catch(err) {notice(tr(errors[err.message]||errors.network),true);}
+    finally{save.disabled=false;}
+  });
+
+}
 function register() {
   const departments=field(1,"reporting").choices;
   document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب","Create an account")+'</h2><form id="register-form">'+
@@ -219,9 +302,10 @@ function register() {
     const submit=e.target.querySelector('button[type="submit"]');
     submit.disabled=true;
     try {
-      await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),department:Number(values.get("department")),password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
+      const result=await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),department:Number(values.get("department")),password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
       current="home";
       await refresh();
+      if(result.pending) notice(t("أُرسل طلب التسجيل. يمكنك الدخول بعد موافقة مسؤول النظام.","Registration submitted. You can sign in after administrator approval."));
     } finally { submit.disabled=false; }
   });
 }
@@ -371,7 +455,7 @@ function configureForm(submit) {
     const matrix=document.querySelector("#matrix");
     if (matrix) {
       const i=val(12,"impact").value, l=val(12,"likelihood").value;
-      matrix.innerHTML=matrixHTML(i,l,selected?.role==="risk");
+      matrix.innerHTML=matrixHTML(i,l,["risk","admin"].includes(selected?.role));
     }
   };
   const syncTime=container=>{
@@ -462,7 +546,7 @@ function matrixHTML(i,l,showTable=false) {
     }).join("")+'</tr>').join("")+'</tbody></table>';
 }
 function create() {
-  const reporter=state.account?.startsWith("reporter");
+  const reporter=state.profile?.role==="reporter";
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
     formHTML([3,2,1,4,6,5],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter,name:state.profile?tr(state.profile.names):undefined,email:state.profile?.email,mobile:state.profile?.mobile,title:state.profile?.title}},t("إرسال البلاغ","Submit report"),false);
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
@@ -536,7 +620,7 @@ function sectionSummary(n,record,r) {
   let extra="";
   if (n===5) extra='<div><dt>'+t("تاريخ البلاغ","Report date")+'</dt><dd>'+dateTime(r.created)+'</dd></div>';
   if (n===11) extra='<div><dt>'+t("حالة الإغلاق","Closure status")+'</dt><dd>'+tr(stages[r.stage])+'</dd></div>'+deadlineHTML(r);
-  if (n===12 && record) extra=matrixHTML(String(record.impact),String(record.likelihood),r.role==="risk");
+  if (n===12 && record) extra=matrixHTML(String(record.impact),String(record.likelihood),["risk","admin"].includes(r.role));
   return '<section class="panel summary"><h2><b>'+n+'</b> '+tr(schema.sections[n].label)+'</h2><dl>'+values+'</dl>'+(!(values||extra)?'<p class="muted">—</p>':"")+extra+'</section>';
 }
 function workflow(r) {
@@ -545,11 +629,7 @@ function workflow(r) {
   const index=order.indexOf(r.stage);
   const responsibleDepartment=r.sections["1"]?.[r.stage==="response"?"responding":"reporting"];
   const department=field(1,"reporting").choices[responsibleDepartment];
-  const head=Object.entries(schema.usernames).find(([,account])=>
-    account.startsWith("manager") && schema.roles[account]===responsibleDepartment);
-  const departmentHead=department && head ?
-    esc(t("رئيس قسم ","Head of ")+tr(department))+' <code dir="ltr">'+esc(head[0])+'</code>' :
-    t("رئيس القسم المعني","Responding department head");
+  const departmentHead=department?esc(t("رئيس قسم ","Head of ")+tr(department)):t("رئيس القسم المعني","Responding department head");
   const next={
     intake:t("إدارة المخاطر","Risk Management"),
     assessment:departmentHead, review:t("إدارة المخاطر","Risk Management"),
@@ -562,7 +642,7 @@ function workflow(r) {
 }
 function detail() {
   const r=selected;
-  const numbers=r.role==="risk"?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
+  const numbers=["risk","admin"].includes(r.role)?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
   document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
     '<p class="print-confidential">'+esc(facilityLabel())+'</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
@@ -623,7 +703,7 @@ on("language","click",()=>{
 })();
 setInterval(async ()=>{
   try {
-    if (current==="home" && state?.account==="risk" && !document.activeElement?.closest("button, input, select, textarea")) await refresh();
+    if (current==="home" && ["risk","admin"].includes(state?.profile?.role) && !document.activeElement?.closest("button, input, select, textarea")) await refresh();
     if (current==="detail" && !activeAction && selected?.role==="risk") await openReport(tracking.id,tracking.token);
   } catch { /* The next refresh can recover the dashboard. */ }
 },30000);
