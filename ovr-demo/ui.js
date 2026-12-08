@@ -271,7 +271,7 @@ async function administration() {
         '<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk","admin"],a.role)+'</select></label>'+
         '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
         '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
-        departments.map((name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>').join("")+'</select></label>'+
+        departmentOptions(departments,(name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>',a.department)+'</select></label>'+
         '<label>'+t("كلمة مرور جديدة (اختياري)","New password (optional)")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>'+
         '<button>'+t("حفظ الحساب","Save account")+'</button></form></details>';
     }).join(""):'<p>'+t("لا توجد نتائج.","No results.")+'</p>';
@@ -317,6 +317,12 @@ async function administration() {
   });
 
 }
+function departmentOptions(choices, render, current=null) {
+  const ids=schema.departments;
+  const selectable=Array.isArray(ids)?ids:choices.map((_,i)=>i);
+  const indices=current!=null && !selectable.includes(current)?[...selectable,current]:selectable;
+  return indices.map(i=>render(choices[i],i)).join("");
+}
 function register() {
   const departments=field(1,"reporting").choices;
   document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب","Create an account")+'</h2><form id="register-form">'+
@@ -328,7 +334,7 @@ function register() {
     '</select></div></div>'+
     '<p class="muted">'+t("تسجل الدخول بالجزء اللي قبل @ فقط.","Sign in using only the part before @.")+'</p>'+
     '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
-    departments.map((dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>').join("")+'</select></label>'+
+    departmentOptions(departments,(dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>')+'</select></label>'+
     reporterContactFields()+
     '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>'+
     '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
@@ -420,9 +426,9 @@ function fieldHTML(n,f,v) {
     const search=esc(t("ابحث في الأقسام","Search departments"));
     control='<details class="department-picker"><summary aria-label="'+label+'"><span data-department-caption></span></summary>'+
       '<div class="department-menu"><input type="search" data-department-search aria-label="'+search+'" placeholder="'+search+'">'+
-      '<div class="department-options">'+f.choices.map((pair,i)=>'<label data-department-option><input'+attr+
+      '<div class="department-options">'+departmentOptions(f.choices,(pair,i)=>'<label data-department-option><input'+attr+
       ' name="'+name+'" type="'+(multi?"checkbox":"radio")+'" value="'+i+'"'+
-      ((multi?(v||[]).includes(i):v===i)?' checked':'')+'><span>'+esc(tr(pair))+'</span></label>').join("")+
+      ((multi?(v||[]).includes(i):v===i)?' checked':'')+'><span>'+esc(tr(pair))+'</span></label>')+
       '</div><p data-department-empty hidden>'+t("لا توجد أقسام مطابقة","No matching departments")+'</p></div></details>';
   } else if (f.kind==="multi" || f.kind==="check") {
     const list=f.kind==="multi" ? f.choices : [f.label];
