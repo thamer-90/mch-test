@@ -322,7 +322,15 @@ function configureForm(submit) {
   const show=(el,visible)=>{if (el) el.hidden=!visible;};
   const sync=()=>{
     const val=(n,k)=>wrap(n,k)?.querySelector("[data-field]");
-    if (section(2)) show(section(2),["0","1"].includes(val(3,"type").value));
+    if (section(2)) {
+      const hasPerson=["0","1"].includes(val(3,"type").value);
+      const personType=val(2,"setting").value;
+      show(section(2),hasPerson);
+      const patient=["0","1"].includes(personType);
+      show(wrap(2,"mrn"),patient);
+      show(wrap(2,"employee_number"),personType==="2");
+      for (const key of ["name","dob","gender"]) show(wrap(2,key),personType!=="");
+    }
     for (const k of ["injury_types","harm"]) show(wrap(7,k),val(7,"injury")?.value==="0");
     show(wrap(11,"closed"),false);
     show(wrap(7,"med_code"),val(7,"medication")?.checked);
