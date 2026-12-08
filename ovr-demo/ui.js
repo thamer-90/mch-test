@@ -173,13 +173,18 @@ function reporterContactFields(profile={}) {
 }
 function myAccount() {
   const profile=state.profile;
-  document.querySelector("#page").innerHTML=heading(t("حسابي","My account"),roleLabel(state.account))+
-    '<section class="panel account-details"><dl><div><dt>'+t("الاسم","Name")+'</dt><dd>'+esc(tr(profile.names))+
-    '</dd></div><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><code dir="ltr">'+esc(profile.username)+
-    '</code></dd></div><div><dt>'+t("الدور والقسم","Role and department")+'</dt><dd>'+esc(roleLabel(state.account))+'</dd></div></dl><div class="controls account-controls">'+
-    button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>'+
-    (profile.can_edit_contact?'<section class="access-card registration"><h2>'+t("بيانات المُبلّغ","Reporter details")+'</h2><form id="contact-form">'+
-    reporterContactFields(profile)+'<button type="submit">'+t("حفظ البيانات","Save details")+'</button></form></section>':"");
+  const role=roleLabel(state.account);
+  document.querySelector("#page").innerHTML='<section class="account-hero"><div>'+
+    '<p>'+t("حسابي","My account")+'</p><h1>'+esc(tr(profile.names))+'</h1><span>'+esc(role)+'</span></div></section>'+
+    '<div class="account-layout"><section class="panel account-identity"><h2>'+t("معلومات الحساب","Account information")+'</h2>'+
+    '<dl><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><bdi>'+esc(profile.username)+'</bdi></dd></div>'+
+    (profile.email?'<div><dt>'+t("البريد الوظيفي","Work email")+'</dt><dd><bdi>'+esc(profile.email)+'</bdi></dd></div>':"")+
+    '</dl><div class="account-exit">'+button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>'+
+    (profile.can_edit_contact?'<section class="panel account-reporter"><div class="account-reporter-intro">'+
+    '<h2>'+t("بيانات المُبلّغ","Reporter details")+'</h2><p>'+
+    t("يُعبّأ رقم جوالك ومسمّاك الوظيفي تلقائيًا عند فتح بلاغ جديد.","Your mobile number and job title are filled in when you open a new report.")+
+    '</p></div><form id="contact-form"><div class="account-contact-fields">'+reporterContactFields(profile)+'</div>'+
+    '<div class="account-save"><button type="submit">'+t("حفظ البيانات","Save details")+'</button></div></form></section>':"")+'</div>';
   on("contact-form","submit",async e=>{
     e.preventDefault();
     const form=e.target;
