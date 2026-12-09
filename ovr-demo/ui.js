@@ -181,9 +181,11 @@ function login() {
     } finally { submit.disabled=false; }
   });
 }
+function mobileField(profile={}) {
+  return '<label>'+t("رقم الجوال","Mobile number")+'<input name="mobile" dir="ltr" inputmode="numeric" autocomplete="tel" pattern="[0-9]{1,32}" maxlength="32" value="'+esc(profile.mobile||"")+'"></label>';
+}
 function reporterContactFields(profile={}) {
-  return '<label>'+t("رقم الجوال","Mobile number")+'<input name="mobile" dir="ltr" inputmode="numeric" autocomplete="tel" pattern="[0-9]{1,32}" maxlength="32" value="'+esc(profile.mobile||"")+'"></label>'+
-    '<label>'+t("المسمّى الوظيفي","Job title")+'<input name="title" autocomplete="organization-title" maxlength="120" value="'+esc(profile.title||"")+'"></label>';
+  return mobileField(profile)+'<label>'+t("المسمّى الوظيفي","Job title")+'<input name="title" autocomplete="organization-title" maxlength="120" value="'+esc(profile.title||"")+'"></label>';
 }
 function myAccount() {
   const profile=state.profile;
@@ -193,12 +195,22 @@ function myAccount() {
     '<div class="account-layout"><section class="panel account-identity"><h2>'+t("معلومات الحساب","Account information")+'</h2>'+
     '<dl><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><bdi>'+esc(profile.username)+'</bdi></dd></div>'+
     (profile.email?'<div><dt>'+t("البريد الوظيفي","Work email")+'</dt><dd><bdi>'+esc(profile.email)+'</bdi></dd></div>':"")+
+    (profile.title?'<div><dt>'+t("المسمّى الوظيفي","Job title")+'</dt><dd>'+esc(profile.title)+'</dd></div>':"")+
     '</dl><div class="account-exit">'+button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>'+
     (profile.can_edit_contact?'<section class="panel account-reporter"><div class="account-reporter-intro">'+
     '<h2>'+t("بيانات المُبلّغ","Reporter details")+'</h2><p>'+
     t("يُعبّأ رقم جوالك ومسمّاك الوظيفي تلقائيًا عند فتح بلاغ جديد.","Your mobile number and job title are filled in when you open a new report.")+
-    '</p></div><form id="contact-form"><div class="account-contact-fields">'+reporterContactFields(profile)+'</div>'+
-    '<div class="account-save"><button type="submit">'+t("حفظ البيانات","Save details")+'</button></div></form></section>':"")+'</div>';
+    '</p></div><form id="contact-form"><div class="account-contact-fields">'+mobileField(profile)+'</div>'+
+    '<div class="account-save"><button type="submit">'+t("حفظ رقم الجوال","Save mobile number")+'</button></div></form></section>':"")+'</div>';
+  if(profile.can_edit_contact && profile.role!=="admin"){
+    document.querySelector(".account-layout").insertAdjacentHTML("beforeend",'<section class="panel"><h2>'+t("تغيير كلمة المرور","Change password")+'</h2><form id="personal-password" class="account-contact-fields"><label>'+t("كلمة المرور الحالية","Current password")+'<input name="current" type="password" autocomplete="current-password" required></label><label>'+t("كلمة المرور الجديدة (٨ خانات فأكثر)","New password (8 or more characters)")+'<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><button>'+t("حفظ كلمة المرور","Save password")+'</button></form></section>');
+    on("personal-password","submit",async e=>{
+      e.preventDefault();
+      await api("profile/password",Object.fromEntries(new FormData(e.target)));
+      current="home";await refresh();
+      notice(t("تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة.","Password changed. Sign in with your new password."));
+    });
+  }
   on("contact-form","submit",async e=>{
     e.preventDefault();
     const form=e.target;
@@ -206,7 +218,7 @@ function myAccount() {
     const save=form.querySelector('button[type="submit"]');
     save.disabled=true;
     try {
-      await api("profile",{mobile:values.get("mobile"),title:values.get("title")});
+      await api("profile",{mobile:values.get("mobile")});
       await refresh();
       notice(t("تم حفظ البيانات.","Details saved."));
     } finally { save.disabled=false; }
@@ -465,6 +477,14 @@ function overview() {
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
     (!all && state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
       chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
+  if(!all && state.profile.role==="manager" && state.pending_accounts?.length){
+    const inbox=document.querySelector(".inbox");
+    inbox.insertAdjacentHTML("beforebegin",'<section class="panel"><h2>'+t("طلبات تسجيل موظفي القسم","Department registration requests")+'</h2>'+state.pending_accounts.map((a,i)=>'<div class="controls"><strong>'+esc(a.display_name)+'</strong><bdi>'+esc(a.username)+'</bdi>'+button(t("اعتماد الحساب","Approve account"),"approve-employee-"+i)+'</div>').join("")+'</section>');
+    state.pending_accounts.forEach((a,i)=>on("approve-employee-"+i,"click",async ()=>{
+      await api("department/approve",{username:a.username});await refresh();
+      notice(t("تم اعتماد الحساب.","Account approved."));
+    }));
+  }
   on("all-reports","click",()=>{reportFilter="all";current="all-reports";render();});
   const filterRows=()=>{
     const query=document.getElementById("inbox-query").value.trim().toLowerCase();
