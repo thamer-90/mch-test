@@ -495,8 +495,6 @@ function collect(form) {
     } else if (f.kind==="check") data[n][k]=el.checked;
     else if (el.value!=="") data[n][k]=f.kind==="select" ? Number(el.value) : el.value;
   }
-  const risk=form.querySelector("#manager-risk");
-  if(risk?.value){const [impact,likelihood]=risk.value.split(",").map(Number);data[12]={impact,likelihood};}
   return data;
 }
 function fieldHTML(n,f,v) {
@@ -543,15 +541,9 @@ function fieldHTML(n,f,v) {
 function filters() {
   return '<div class="quick wide"><button type="button" data-filter="all">'+t("الكل","All")+'</button><button type="button" data-filter="10">'+t("الولادة","Labor & delivery")+'</button><button type="button" data-filter="6">'+t("الأدوية","Medication")+'</button><button type="button" data-filter="8">'+t("السقوط","Falls")+'</button><button type="button" data-filter="28">'+t("هوية المريض أو المولود","Patient / newborn ID")+'</button></div>';
 }
-function managerRiskChoice(values) {
-  const impacts=field(12,"impact").choices, likelihoods=field(12,"likelihood").choices;
-  return '<label class="wide">'+t("الأثر والاحتمالية","Impact and likelihood")+'<select id="manager-risk" required><option value="">'+t("اختر الأثر والاحتمالية","Select impact and likelihood")+'</option>'+
-    impacts.map((impact,i)=>'<optgroup label="'+esc(tr(impact))+'">'+likelihoods.map((likelihood,l)=>'<option value="'+i+','+l+'"'+
-      (values?.impact===i && values?.likelihood===l?' selected':'')+'>'+esc(tr(impact))+' / '+esc(tr(likelihood))+'</option>').join("")+'</optgroup>').join("")+'</select></label>';
-}
 function formHTML(numbers, values, label, numbered=true) {
   return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend>'+(numbered?'<b>'+n+'</b> ':"")+tr(schema.sections[n].label)+'</legend><div class="fields">'+
-    (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + (n===12 && activeAction==="assess"?managerRiskChoice(values[n]):schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join(""))+
+    (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.filter(f=>n!==7 || f.key!=="harm").map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
     (n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
     (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
@@ -572,7 +564,7 @@ function configureForm(submit) {
       show(wrap(2,"employee_number"),personType==="2");
       for (const key of ["name","dob","gender"]) show(wrap(2,key),personType!=="");
     }
-    for (const k of ["injury_types","harm"]) show(wrap(7,k),val(7,"injury")?.value==="0");
+    show(wrap(7,"injury_types"),val(7,"injury")?.value==="0");
     show(wrap(11,"closed"),false);
     show(wrap(7,"med_code"),val(7,"medication")?.checked);
     show(wrap(10,"med_code"),wrap(10,"category")?.querySelector('input[value="6"]')?.checked);
@@ -589,8 +581,7 @@ function configureForm(submit) {
     }
     const matrix=document.querySelector("#matrix");
     if (matrix) {
-      const choice=form.querySelector("#manager-risk");
-      const [i,l]=choice?(choice.value||",").split(","):[val(12,"impact").value,val(12,"likelihood").value];
+      const i=val(12,"impact").value, l=val(12,"likelihood").value;
       matrix.innerHTML=matrixHTML(i,l,["risk","admin"].includes(selected?.role));
     }
   };
@@ -883,7 +874,7 @@ function detail() {
 }
 on("language","click",()=>{
   const form=document.querySelector("#ovr-form");
-  const values=form ? [...form.querySelectorAll("[data-field], [data-time-part], #manager-risk")].map(el=>({value:el.value,checked:el.checked})) : null;
+  const values=form ? [...form.querySelectorAll("[data-field], [data-time-part]")].map(el=>({value:el.value,checked:el.checked})) : null;
   const editingMatrix=document.querySelector("#edit-matrix")?.hidden;
   const opened=activeAction;
   const username=document.querySelector("#username")?.value;
@@ -892,7 +883,7 @@ on("language","click",()=>{
   if (opened && current==="detail") document.querySelector("#action-"+selected.actions.indexOf(opened))?.click();
   if(editingMatrix) document.querySelector("#edit-matrix")?.click();
   if (values) {
-    const controls=[...document.querySelectorAll("#ovr-form [data-field], #ovr-form [data-time-part], #manager-risk")];
+    const controls=[...document.querySelectorAll("#ovr-form [data-field], #ovr-form [data-time-part]")];
     controls.forEach((el,i)=>{el.value=values[i].value;el.checked=values[i].checked;});
     controls[0]?.dispatchEvent(new Event("change",{bubbles:true}));
     document.querySelectorAll(".department-picker").forEach(picker=>picker.dispatchEvent(new Event("change",{bubbles:true})));
