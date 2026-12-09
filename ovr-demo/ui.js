@@ -102,8 +102,11 @@ function render() {
   document.querySelector("#account-menu")?.remove();
   accountButton.setAttribute("aria-expanded","false");
   accountButton.setAttribute("aria-controls","account-menu");
+  const canReview=loggedIn && !state.profile.needs_setup && ["manager","admin"].includes(state.profile.role);
+  const pendingCount=state.pending_accounts?.length||0;
   accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+
     button(t("حسابي","My account"),"open-account","outline")+
+    (canReview?button(t("طلبات التسجيل","Registration requests")+(pendingCount?" ("+pendingCount+")":""),"open-registrations","outline"):"")+
     button(t("تسجيل الخروج","Sign out"),"quick-logout","outline")+'</div>');
   const accountMenu=document.querySelector("#account-menu");
   const allowLeave=()=>current!=="new" || window.confirm(t("مغادرة البلاغ دون حفظ المسودة؟","Leave without saving this draft?"));
@@ -112,6 +115,10 @@ function render() {
     accountButton.setAttribute("aria-expanded",String(!accountMenu.hidden));
   };
   accountMenu.onkeydown=e=>{if(e.key==="Escape"){accountMenu.hidden=true;accountButton.setAttribute("aria-expanded","false");accountButton.focus();}};
+  on("open-registrations","click",async()=>{
+    if(!allowLeave())return;
+    current="registrations";render();await refresh();
+  });
   on("open-account","click",()=>{if(allowLeave()){current="account";render();}});
   const isDraft=loggedIn && current==="new";
   const side=isDraft?'<aside class="draft-sidebar">'+button(t("إلغاء البلاغ","Cancel report"),"cancel-draft","cancel-draft")+'</aside>':"";
@@ -235,11 +242,6 @@ function myAccount() {
     } finally { save.disabled=false; }
   });
 }
-function registrationEntry(before){
-  const count=state.pending_accounts?.length||0;
-  before.insertAdjacentHTML("beforebegin",'<section class="requests-entry"><div><h2>'+t("طلبات تسجيل الموظفين","Employee registrations")+'</h2><span>'+t("بانتظار المراجعة","Awaiting review")+' · '+count+'</span></div>'+button(t("مراجعة الطلبات","Review requests"),"open-registrations","outline")+'</section>');
-  on("open-registrations","click",async()=>{current="registrations";render();await refresh();});
-}
 function registrations(){
   const requests=state.pending_accounts||[];
   const rows=requests.map((a,i)=>{
@@ -271,7 +273,6 @@ async function administration() {
     '<label>'+t("الدور","Role")+'<select id="admin-role"></select></label><label>'+t("الحالة","Status")+'<select id="admin-status"></select></label></div>'+
     '<div id="admin-list">'+t("جارٍ تحميل الحسابات…","Loading accounts…")+'</div></section><details class="panel admin-audit"><summary>'+
     t("سجل تغييرات الحسابات","Account activity")+'</summary><div id="admin-audit"></div></details></div>';
-  if(!state.profile.needs_setup) registrationEntry(page.querySelector(".admin-security"));
   on("admin-reports","click",()=>{current="admin-reports";render();});
   on("admin-password","submit",async e=>{
     e.preventDefault();
@@ -512,7 +513,6 @@ function overview() {
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
     (!all && state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
       chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
-  if(!all && state.profile.role==="manager") registrationEntry(document.querySelector(".inbox"));
   on("all-reports","click",()=>{reportFilter="all";current="all-reports";render();});
   const filterRows=()=>{
     const query=document.getElementById("inbox-query").value.trim().toLowerCase();
