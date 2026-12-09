@@ -675,12 +675,6 @@ class Handler(BaseHTTPRequestHandler):
         elif action != "receive":
             transitions = CURRENT_ACTIONS if timeline.get("workflow") == 2 else ACTIONS
             _, _, fields, stage = transitions[action]
-            combined = timeline.get("workflow") == 2 and s["1"]["reporting"] == s["1"]["responding"]
-            if action == "assess" and combined:
-                fields = (7, 13, 8, 9, 12)
-            if action == "review" and combined and "13" in s:
-                stage = "feedback"
-                timeline["release"] = at
             for n in fields:
                 if action == "review" and n == 12 and "12" in s and payload.get("edit_matrix") is not True:
                     continue
@@ -696,8 +690,6 @@ class Handler(BaseHTTPRequestHandler):
                 stage = row["stage"]
         if action == "route":
             timeline["receive"] = at
-        if action == "assess" and "13" in s:
-            timeline["respond"] = at
         timeline[action] = at
         db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
         db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))
