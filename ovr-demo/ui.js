@@ -814,8 +814,44 @@ function detail() {
     activeAction=action;
     const area=document.querySelector("#action-area");
     if (!actionFields[action] || (r.workflow===2 && action==="close")) {
-      area.innerHTML='<div class="panel">'+button(t("تأكيد الإجراء","Confirm action"),"confirm")+'</div>';
-      on("confirm","click",()=>save(action));
+      const trigger=document.getElementById("action-"+i);
+      const dialog=document.createElement("dialog");
+      dialog.className="confirm-action-dialog";
+      dialog.setAttribute("aria-labelledby","dialog-action-title");
+      const title=tr(actions[action]);
+      dialog.innerHTML='<h2 id="dialog-action-title">'+esc(title)+'</h2><p dir="ltr"><bdi>'+esc(r.id)+'</bdi></p>'+
+        '<p class="dialog-message" role="status"></p><div class="controls">'+button(t("تأكيد الإجراء","Confirm action"),"confirm")+
+        button(t("إلغاء","Cancel"),"dismiss-confirm","outline")+'</div>';
+      document.body.append(dialog);
+      const confirm=dialog.querySelector("#confirm"),dismiss=dialog.querySelector("#dismiss-confirm");
+      let pending=false,done=false;
+      dialog.addEventListener("cancel",e=>{if(pending)e.preventDefault();});
+      dialog.addEventListener("close",()=>{
+        dialog.remove();activeAction=null;
+        (trigger.isConnected?trigger:document.getElementById("print"))?.focus({preventScroll:true});
+      },{once:true});
+      dismiss.onclick=()=>dialog.close();
+      confirm.onclick=async ()=>{
+        if(pending)return;
+        pending=true;confirm.disabled=true;dismiss.disabled=true;
+        const message=dialog.querySelector(".dialog-message");
+        message.textContent=t("جارٍ الحفظ…","Saving…");
+        try {
+          await api("action",{...tracking,action});
+          done=true;
+          confirm.hidden=true;
+          dismiss.textContent=t("تم","Done");
+          message.textContent=action==="route"?t("تمت إحالة البلاغ لرئيس القسم.","Report referred to the department head."):t("تم تنفيذ الإجراء.","Action completed.");
+          state=await api("state");await openReport(r.id,tracking.token);
+        } catch(err){
+          message.textContent=done?t("تم حفظ الإجراء. حدّث الصفحة لعرض الحالة الجديدة.","Action saved. Refresh to see the new status."):tr(errors[err.message]||errors.network);
+        } finally {
+          pending=false;dismiss.disabled=false;confirm.disabled=done;
+          (done?dismiss:confirm).focus({preventScroll:true});
+        }
+      };
+      dialog.showModal();
+      return;
     } else {
       const defaults={...r.sections};
       if (action==="review" && r.sections["7"]?.medication) defaults[10]={category:[6],med_code:r.sections["7"].med_code};
@@ -841,7 +877,8 @@ function detail() {
       }
       configureForm(data=>save(action,{...data,edit_matrix:editMatrix}));
     }
-    area.scrollIntoView({block:"start"});
+    const first=area.querySelector("input:not([type=hidden]),select,textarea");
+    first?.focus({preventScroll:true});
   }));
 }
 on("language","click",()=>{
@@ -873,6 +910,6 @@ on("language","click",()=>{
 setInterval(async ()=>{
   try {
     if (current==="home" && ["risk","admin"].includes(state?.profile?.role) && !document.activeElement?.closest("button, input, select, textarea")) await refresh();
-    if (current==="detail" && !activeAction && selected?.role==="risk") await openReport(tracking.id,tracking.token);
+    if (current==="detail" && !activeAction && !document.querySelector("dialog[open]") && selected?.role==="risk") await openReport(tracking.id,tracking.token);
   } catch { /* The next refresh can recover the dashboard. */ }
 },30000);
