@@ -273,7 +273,9 @@ def validate(number, payload, sections):
             continue
         if number == 2 and key == "employee_number" and raw.get("setting") != 2:
             continue
-        if number == 7 and key in ("injury_types", "harm") and raw.get("injury") != 0:
+        if number == 7 and key == "harm":
+            continue
+        if number == 7 and key == "injury_types" and raw.get("injury") != 0:
             continue
         if key == "med_code" and not (
             raw.get("medication") is True if number == 7 else 6 in result.get("category", [])
