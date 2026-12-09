@@ -415,7 +415,7 @@ function reportRegister(){
   draw();
 }
 function overview() {
-  const reports = [...state.reports].sort((a,b)=>Number(Boolean(b.actions.length))-Number(Boolean(a.actions.length)));
+  const reports = [...state.reports].sort((a,b)=>Date.parse(b.created)-Date.parse(a.created));
   const flagged = reports.filter(r=>Object.values(r.deadlines).some(d=>d.state==="overdue"));
   const depts = field(1,"reporting").choices, categories = field(10,"category").choices;
   const chart = (title, counts, labels) => {
@@ -430,27 +430,52 @@ function overview() {
   ];
   if (state.stats) groups.push(["late",t("تجاوزت المهلة","Overdue"),flagged]);
   groups.push(["returned",t("مسترجع","Returned"),reports.filter(r=>r.stage==="returned")]);
-  const visible=groups.find(([key])=>key===reportFilter)?.[2] ?? reports;
+  const all=current==="all-reports";
+  if(state.stats) groups.push(["flagged",t("بلاغات موسومة","Flagged reports"),reports.filter(r=>r.flagged)]);
+  const timed=reports.map(r=>r.deadlines?.receipt?.state).filter(value=>["met","late","overdue"].includes(value));
+  const rate=(n,d)=>d?Math.round(100*n/d)+"%":"—";
+  const metrics=[[t("نسبة البلاغات المغلقة","Report closure rate"),rate(reports.filter(r=>r.stage==="closed").length,reports.length)],
+    [t("الالتزام بمهلة الاستلام","On-time receipt rate"),rate(timed.filter(v=>v==="met").length,timed.length)],
+    [t("متأخرة حاليًا","Currently overdue"),reports.filter(r=>!["closed","returned"].includes(r.stage)&&flagged.includes(r)).length]];
+  const visible=all?(groups.find(([key])=>key===reportFilter)?.[2] ?? reports):reports.slice(0,3);
   document.querySelector("#page").innerHTML=profile(state.account)+
-    '<section class="panel inbox"><div class="inbox-head"><h2>'+t("البلاغات","Reports")+'</h2>'+'<div class="inbox-actions">'+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track","outline")+
-    (["risk","admin"].includes(state.profile?.role)?button(t("التقارير والبحث","Reports and search"),"register-reports","outline"):"")+
+    '<section class="panel inbox"><div class="inbox-head"><h2>'+(all?t("كل البلاغات","All reports"):t("مؤشرات البلاغات","Report indicators"))+'</h2>'+'<div class="inbox-actions">'+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track","outline")+
+    (["risk","admin"].includes(state.profile?.role)?button(t("التقارير","Reports"),"register-reports","outline"):"")+
     button(t("＋ بلاغ جديد","＋ New report"),"inbox-new")+'</div></div>'+
+    (!all && state.stats?'<div class="metrics">'+metrics.map(([label,value])=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>').join("")+'</div>':"")+
     '<div class="report-filters" role="group" aria-label="'+t("تصفية البلاغات","Filter reports")+'">'+groups.map(([key,label,items])=>
       '<button type="button" id="filter-'+key+'" aria-pressed="'+(key===reportFilter)+'"><span>'+label+'</span><strong>'+items.length+'</strong></button>'
     ).join("")+'</div>'+
+    '<div class="inbox-head"><h2>'+ (all?t("قائمة البلاغات","Report list"):t("آخر ثلاثة بلاغات","Latest three reports"))+'</h2>'+(all?"":button(t("عرض كل البلاغات","View all reports"),"all-reports","outline"))+'</div>'+
+    (all?'<div class="admin-filters"><label>'+t("بحث برقم البلاغ أو القسم","Search by number or department")+'<input id="inbox-query" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input id="inbox-from" type="date"></label><label>'+t("إلى","Through")+'<input id="inbox-to" type="date"></label></div><p id="inbox-count" role="status"></p>':"")+
     (visible.length ? visible.map((r,i)=>'<button class="report-row" id="report-'+i+'"><span class="row-title"><b dir="ltr">'+esc(r.id)+
       '</b><small>'+tr(depts[r.sections["1"].reporting])+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
       tr(stages[r.stage])+'</span>'+(r.actions.length?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
       (flagged.includes(r)?'<span class="pill extreme">'+t("تجاوز المهلة","Overdue")+'</span>':"")+'</span><span class="row-arrow" aria-hidden="true">›</span></button>').join("") :
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
-    (state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
+    (!all && state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
       chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
+  on("all-reports","click",()=>{reportFilter="all";current="all-reports";render();});
+  const filterRows=()=>{
+    const query=document.getElementById("inbox-query").value.trim().toLowerCase();
+    const from=document.getElementById("inbox-from").value,to=document.getElementById("inbox-to").value;
+    let matches=0;
+    visible.forEach((r,i)=>{
+      const day=new Date(Date.parse(r.created)+10800000).toISOString().slice(0,10);
+      const show=[r.id,...depts[r.sections[1].reporting]].some(v=>v.toLowerCase().includes(query))&&(!from||day>=from)&&(!to||day<=to);
+      document.getElementById("report-"+i).hidden=!show;
+      if(show) matches++;
+    });
+    document.getElementById("inbox-count").textContent=t("عدد النتائج: ","Results: ")+matches;
+  };
+  if(all){for(const id of ["inbox-query","inbox-from","inbox-to"]) on(id,"input",filterRows);filterRows();}
   on("register-reports","click",()=>{current="reports-register";render();});
   on("inbox-new","click",()=>{current="new";render();window.scrollTo(0,0);});
   on("track","click",()=>{ current="track"; render(); });
   groups.forEach(([key])=>on("filter-"+key,"click",()=>{
     reportFilter=key;
-    overview();
+    current="all-reports";
+    render();
     document.querySelector("#filter-"+key).focus();
   }));
   visible.forEach((r,i)=>on("report-"+i,"click",()=>openReport(r.id)));
@@ -758,7 +783,9 @@ function detail() {
   document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
     '<p class="print-confidential">'+esc(facilityLabel())+'</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
-    r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i)).join("")+'</div><div id="action-area"></div>'+
+    r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i,a==="return"?"return-report":"")).join("")+(r.can_flag_owner!==undefined?button(t("وسم البلاغ","Flag report"),"manage-flag","outline"):"")+'</div><div id="action-area"></div>'+
+    (r.flag||r.owner_flag_count?'<aside class="panel private-marker">'+(r.flag?esc(r.flag.kind==="duplicate"?t("مكرر","Duplicate")+" · "+r.flag.original:t("اشتباه إساءة استخدام","Suspected misuse"))+' · '+esc(r.flag.reason):"")+
+      (r.owner_flag_count?'<p>'+t("عدد الأوسمة المرتبطة بحساب المُبلّغ: ","Flags linked to this reporter account: ")+r.owner_flag_count+'</p>':"")+'</aside>':"")+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
     '<div class="summaries">'+numbers.map(n=>sectionSummary(n,r.sections[n],r)).join("")+'</div>'+printDocument(r);
   on("print","click",()=>window.print());
@@ -767,6 +794,22 @@ function detail() {
     state=await api("state"); await openReport(tracking.id,tracking.token);
     notice(t("تم حفظ الإجراء.","Action saved."));
   };
+  on("manage-flag","click",()=>{
+    activeAction="flag";
+    const flag=r.flag||{};
+    const area=document.querySelector("#action-area");
+    area.innerHTML='<form class="panel admin-edit" id="flag-form"><label>'+t("تصنيف داخلي","Internal classification")+'<select name="kind"><option value="duplicate">'+t("بلاغ مكرر","Duplicate report")+'</option><option value="suspected_misuse">'+t("اشتباه إساءة استخدام","Suspected misuse")+'</option></select></label>'+
+      '<label id="original-field">'+t("رقم البلاغ الأصلي","Original report number")+'<input name="original" dir="ltr" placeholder="OVR-0001"></label><label>'+t("سبب الوسم","Reason")+'<textarea name="reason" maxlength="500" required></textarea></label>'+
+      (r.can_flag_owner?'<label><input type="checkbox" name="markOwner">'+t("وسم حساب المُبلّغ للمراجعة","Flag reporter account for review")+'</label>':"")+
+      '<button type="submit">'+t("حفظ الوسم","Save flag")+'</button>'+(r.flag?button(t("إزالة الوسم","Remove flag"),"unflag","outline"):"")+'</form>';
+    const form=document.getElementById("flag-form"), fields=form.elements;
+    fields.kind.value=flag.kind||"duplicate";fields.original.value=flag.original||"";fields.reason.value=flag.reason||"";
+    if(fields.markOwner) fields.markOwner.checked=Boolean(flag.mark_owner);
+    const sync=()=>{fields.original.required=fields.kind.value==="duplicate";document.getElementById("original-field").hidden=!fields.original.required;};
+    fields.kind.onchange=sync;sync();
+    on("flag-form","submit",e=>{e.preventDefault();return save("flag",{kind:fields.kind.value,original:fields.original.value.trim().toUpperCase(),reason:fields.reason.value,mark_owner:Boolean(fields.markOwner?.checked)});});
+    on("unflag","click",()=>save("unflag"));
+  });
   r.actions.forEach((action,i)=>on("action-"+i,"click",async ()=>{
     activeAction=action;
     const area=document.querySelector("#action-area");
