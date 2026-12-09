@@ -383,3 +383,14 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
 .confirm-action-dialog p{margin:.6rem 0}
 .confirm-action-dialog .controls{margin-block:1.2rem 0;display:flex;gap:.6rem}
 .confirm-action-dialog .dialog-message:empty,.confirm-action-dialog [hidden]{display:none}
+
+#page[tabindex="-1"]:focus{outline:none}
+.requests-entry,.request-card{padding:1rem 1.25rem;margin-block:.8rem;background:white;border:1px solid var(--line);border-radius:16px}
+.requests-entry,.request-card summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.8rem}
+.requests-entry{border-inline-start:4px solid var(--brand)}
+.requests-entry h2,.request-card dd{margin:0}
+.requests-entry span,.request-card dt,.request-card summary bdi{color:var(--muted)}
+.request-card summary{cursor:pointer}
+.request-card summary span{color:var(--brand);font-weight:700}
+.request-card dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem;padding-block:1rem;border-block:1px solid var(--line)}
+.request-card dd{overflow-wrap:anywhere;font-weight:650}
