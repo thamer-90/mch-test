@@ -78,6 +78,16 @@ function refreshHeader() {
 }
 let reportFilter="all";
 
+function closeAccountMenu(event){
+  const menu=document.getElementById("account-menu");
+  if(!menu || menu.hidden)return;
+  if(event.type!=="scroll" && event.target.closest?.("#account-page,#account-menu"))return;
+  menu.hidden=true;
+  document.getElementById("account-page").setAttribute("aria-expanded","false");
+}
+document.addEventListener("pointerdown",closeAccountMenu);
+document.addEventListener("focusin",closeAccountMenu);
+window.addEventListener("scroll",closeAccountMenu,{capture:true,passive:true});
 let displayedPage=null;
 function render() {
   const pageKey=JSON.stringify([state.account,current,current==="detail"?selected?.id:null]);
@@ -126,6 +136,7 @@ function render() {
   else if (current === "receipt") receipt();
   else if (current==="register" && !loggedIn) register();
   else if ((current==="home" || state.profile?.needs_setup) && state.profile?.role==="admin") administration();
+  else if(current==="registrations" && ["admin","manager"].includes(state.profile?.role)) registrations();
   else if (current==="account" && loggedIn) myAccount();
   else if(current==="reports-register" && ["risk","admin"].includes(state.profile?.role)) reportRegister();
   else if (loggedIn) overview();
@@ -224,6 +235,29 @@ function myAccount() {
     } finally { save.disabled=false; }
   });
 }
+function registrationEntry(before){
+  const count=state.pending_accounts?.length||0;
+  before.insertAdjacentHTML("beforebegin",'<section class="requests-entry"><div><h2>'+t("طلبات تسجيل الموظفين","Employee registrations")+'</h2><span>'+t("بانتظار المراجعة","Awaiting review")+' · '+count+'</span></div>'+button(t("مراجعة الطلبات","Review requests"),"open-registrations","outline")+'</section>');
+  on("open-registrations","click",async()=>{current="registrations";render();await refresh();});
+}
+function registrations(){
+  const requests=state.pending_accounts||[];
+  const rows=requests.map((a,i)=>{
+    const items=[[t("الاسم","Name"),a.display_name],[t("اسم المستخدم","Username"),a.username],[t("البريد الوظيفي","Work email"),a.email],[t("رقم الجوال","Mobile number"),a.mobile],[t("المسمّى الوظيفي","Job title"),a.job_title],[t("القسم","Department"),tr(field(1,"reporting").choices[a.department])]];
+    return '<details class="request-card"><summary><strong>'+esc(a.display_name)+'</strong><bdi>'+esc(a.email||a.username)+'</bdi><span>'+t("تفاصيل الطلب","Request details")+'</span></summary><dl>'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd><bdi>'+esc(value||"—")+'</bdi></dd></div>').join("")+'</dl><div class="controls">'+button(t("اعتماد الحساب","Approve account"),"approve-"+i)+button(t("رفض الطلب","Reject request"),"reject-"+i,"return-report")+'</div></details>';
+  }).join("");
+  document.getElementById("page").innerHTML=heading(t("طلبات تسجيل الموظفين","Employee registrations"),t("بانتظار المراجعة","Awaiting review")+" · "+requests.length)+(rows||'<p class="panel">'+t("لا توجد طلبات بانتظار الاعتماد.","No requests awaiting approval.")+'</p>');
+  requests.forEach((a,i)=>["approve","reject"].forEach(action=>on(action+"-"+i,"click",async e=>{
+    if(action==="reject" && !window.confirm(t("رفض طلب ","Reject registration for ")+a.display_name+"؟"))return;
+    const controls=e.currentTarget.closest(".controls").querySelectorAll("button");
+    controls.forEach(b=>b.disabled=true);
+    try{
+      await api("department/"+action,{username:a.username});
+      await refresh();
+      notice(action==="approve"?t("تم اعتماد الحساب.","Account approved."):t("تم رفض طلب التسجيل.","Registration rejected."));
+    }finally{controls.forEach(b=>b.disabled=false);}
+  })));
+}
 async function administration() {
   const page=document.querySelector("#page");
   page.innerHTML='<div class="admin-dashboard"><section class="admin-hero"><div><h1>'+t("لوحة إدارة النظام","Administration dashboard")+'</h1><p>'+t("طلبات التسجيل وحسابات الموظفين والصلاحيات","Registration requests, employee accounts and permissions")+'</p></div>'+
@@ -237,6 +271,7 @@ async function administration() {
     '<label>'+t("الدور","Role")+'<select id="admin-role"></select></label><label>'+t("الحالة","Status")+'<select id="admin-status"></select></label></div>'+
     '<div id="admin-list">'+t("جارٍ تحميل الحسابات…","Loading accounts…")+'</div></section><details class="panel admin-audit"><summary>'+
     t("سجل تغييرات الحسابات","Account activity")+'</summary><div id="admin-audit"></div></details></div>';
+  if(!state.profile.needs_setup) registrationEntry(page.querySelector(".admin-security"));
   on("admin-reports","click",()=>{current="admin-reports";render();});
   on("admin-password","submit",async e=>{
     e.preventDefault();
@@ -477,14 +512,7 @@ function overview() {
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
     (!all && state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
       chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
-  if(!all && state.profile.role==="manager" && state.pending_accounts?.length){
-    const inbox=document.querySelector(".inbox");
-    inbox.insertAdjacentHTML("beforebegin",'<section class="panel"><h2>'+t("طلبات تسجيل موظفي القسم","Department registration requests")+'</h2>'+state.pending_accounts.map((a,i)=>'<div class="controls"><strong>'+esc(a.display_name)+'</strong><bdi>'+esc(a.username)+'</bdi>'+button(t("اعتماد الحساب","Approve account"),"approve-employee-"+i)+'</div>').join("")+'</section>');
-    state.pending_accounts.forEach((a,i)=>on("approve-employee-"+i,"click",async ()=>{
-      await api("department/approve",{username:a.username});await refresh();
-      notice(t("تم اعتماد الحساب.","Account approved."));
-    }));
-  }
+  if(!all && state.profile.role==="manager") registrationEntry(document.querySelector(".inbox"));
   on("all-reports","click",()=>{reportFilter="all";current="all-reports";render();});
   const filterRows=()=>{
     const query=document.getElementById("inbox-query").value.trim().toLowerCase();
