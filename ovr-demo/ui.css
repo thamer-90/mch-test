@@ -375,3 +375,11 @@ button.return-report:hover{background:#81300e}
 .metrics strong{font-size:1.65rem;color:#174b4d}
 .private-marker{border-inline-start:4px solid #af6523}
 @media print{.private-marker,#flag-form{display:none!important}}
+
+.confirm-action-dialog{position:fixed;inset:0;margin:auto;width:min(27rem,calc(100% - 2rem));box-sizing:border-box;max-height:85dvh;overflow:auto;padding:1.5rem;border:1px solid var(--line);border-radius:18px;color:var(--ink);background:white;box-shadow:0 18px 70px #12374c36;text-align:start}
+.confirm-action-dialog::backdrop{background:#0d293c77}
+body:has(.confirm-action-dialog[open]){overflow:hidden}
+.confirm-action-dialog h2{margin-block:0 .5rem}
+.confirm-action-dialog p{margin:.6rem 0}
+.confirm-action-dialog .controls{margin-block:1.2rem 0;display:flex;gap:.6rem}
+.confirm-action-dialog .dialog-message:empty,.confirm-action-dialog [hidden]{display:none}
