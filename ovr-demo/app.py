@@ -589,6 +589,21 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                        (account,ADMIN_USERNAME if account == ADMIN_ACCOUNT else registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account),"admin","active",None,1,now().isoformat()))
             return dict(success=True)
+        if self.path == "/api/department/approve" and self.command == "POST":
+            if account_role != "manager" or department is None:
+                raise PermissionError()
+            username = payload.get("username")
+            if not isinstance(username, str):
+                raise Invalid("invalid")
+            candidate = db.execute("SELECT account FROM demo_accounts WHERE username=?", (username,)).fetchone()
+            if not candidate or not db.execute(
+                "UPDATE account_controls SET status='active' WHERE account=? AND role='reporter' AND status='pending' AND department=?",
+                (candidate["account"], department)
+            ).rowcount:
+                raise PermissionError()
+            db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
+                       (account,username,"reporter","active",department,0,now().isoformat()))
+            return dict(success=True)
         if self.path == "/api/admin/accounts":
             if account_role != "admin":
                 raise PermissionError()
@@ -616,15 +631,36 @@ class Handler(BaseHTTPRequestHandler):
                     report["flagged"] = report["id"] in flagged_ids
                 stats = dict(depts=Counter(r["sections"]["1"]["reporting"] for r in reports),
                              categories=Counter(c for r in reports for c in r["sections"].get("10",{}).get("category",[])))
-            return dict(account=account,profile=profile,reports=reports,stats=stats)
+            pending = []
+            if account_role == "manager":
+                pending = [dict(item) for item in db.execute(
+                    "SELECT d.username,d.display_name FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
+                    "WHERE c.role='reporter' AND c.status='pending' AND c.department=? ORDER BY d.display_name", (department,)
+                )]
+            return dict(account=account,profile=profile,reports=reports,stats=stats,pending_accounts=pending)
         if self.command != "POST":
             raise LookupError()
         at = now().isoformat()
+        if self.path == "/api/profile/password":
+            if not registered or account_role == "admin":
+                raise PermissionError()
+            current, new = payload.get("current"), payload.get("password")
+            stored = account_password or registered["password_hash"]
+            if not isinstance(current,str) or len(current)>128 or not (verify_password(current,stored) if stored else current=="12345678"):
+                raise Invalid("credentials")
+            if not isinstance(new,str) or not 8 <= len(new) <= 128 or new in (current,"12345678"):
+                raise Invalid("password_policy")
+            db.execute("UPDATE demo_accounts SET password_hash=? WHERE account=?", (stored_password(new),account))
+            db.execute("UPDATE account_controls SET password_hash=NULL WHERE account=?", (account,))
+            db.execute("DELETE FROM sessions WHERE account=?", (account,))
+            return dict(success=True)
         if self.path == "/api/profile":
             if not registered:
                 raise PermissionError()
-            mobile, title = reporter_contact(payload)
-            db.execute("UPDATE demo_accounts SET mobile=?,job_title=? WHERE account=?", (mobile,title,account))
+            if set(payload) != {"mobile"}:
+                raise Invalid("invalid")
+            mobile, _ = reporter_contact(payload)
+            db.execute("UPDATE demo_accounts SET mobile=? WHERE account=?", (mobile,account))
             return dict(success=True)
         if self.path == "/api/create":
             if not account:
