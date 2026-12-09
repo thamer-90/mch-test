@@ -394,3 +394,8 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
 .request-card summary span{color:var(--brand);font-weight:700}
 .request-card dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem;padding-block:1rem;border-block:1px solid var(--line)}
 .request-card dd{overflow-wrap:anywhere;font-weight:650}
+
+#page .controls button[id^="action-"].return-report{background:#b42328;border-color:#b42328;color:#fff}
+#page .controls button[id^="action-"].return-report:hover{background:#901c20;border-color:#901c20}
+#page .controls #manage-flag{background:#b54708;border-color:#b54708;color:#fff}
+#page .controls #manage-flag:hover{background:#903806;border-color:#903806}
