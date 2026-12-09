@@ -133,6 +133,11 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 def init():
     with closing(connect()) as db, db:
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS report_flags (
+                report TEXT PRIMARY KEY, kind TEXT NOT NULL, reason TEXT NOT NULL,
+                original TEXT, flagged_owner TEXT
+            );
+            CREATE INDEX IF NOT EXISTS report_flags_owner ON report_flags(flagged_owner);
             CREATE TABLE IF NOT EXISTS report_sequence (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                 last_number INTEGER NOT NULL
@@ -604,6 +609,9 @@ class Handler(BaseHTTPRequestHandler):
                     reports.append(view(row,s,role,timeline))
             stats = None
             if account_role in ("risk","admin"):
+                flagged_ids = {item[0] for item in db.execute("SELECT report FROM report_flags")}
+                for report in reports:
+                    report["flagged"] = report["id"] in flagged_ids
                 stats = dict(depts=Counter(r["sections"]["1"]["reporting"] for r in reports),
                              categories=Counter(c for r in reports for c in r["sections"].get("10",{}).get("category",[])))
             return dict(account=account,profile=profile,reports=reports,stats=stats)
@@ -664,8 +672,32 @@ class Handler(BaseHTTPRequestHandler):
         if not role:
             raise LookupError()
         if self.path == "/api/report":
-            return view(row,s,role,timeline)
+            result = view(row,s,role,timeline)
+            if role in ("risk","admin"):
+                flag = db.execute("SELECT kind,reason,original,flagged_owner IS NOT NULL AS mark_owner FROM report_flags WHERE report=?", (identifier,)).fetchone()
+                result["flag"] = dict(flag) if flag else None
+                result["can_flag_owner"] = bool(row["owner"])
+                result["owner_flag_count"] = db.execute("SELECT COUNT(*) FROM report_flags WHERE flagged_owner=?", (row["owner"],)).fetchone()[0]
+            return result
         action = payload.get("action")
+        if action in ("flag", "unflag"):
+            if role not in ("risk","admin"):
+                raise PermissionError()
+            if action == "unflag":
+                db.execute("DELETE FROM report_flags WHERE report=?", (identifier,))
+            else:
+                kind, reason = payload.get("kind"), payload.get("reason")
+                if kind not in ("duplicate","suspected_misuse") or not isinstance(reason,str) or not 1 <= len(reason.strip()) <= 500:
+                    raise Invalid("invalid")
+                original = None
+                if kind == "duplicate":
+                    original = payload.get("original")
+                    if not isinstance(original,str) or original == identifier or not db.execute("SELECT 1 FROM reports WHERE id=?", (original,)).fetchone():
+                        raise Invalid("invalid")
+                owner = row["owner"] if payload.get("mark_owner") is True else None
+                db.execute("INSERT OR REPLACE INTO report_flags VALUES (?,?,?,?,?)",(identifier,kind,reason.strip(),original,owner))
+            db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)",(identifier,action,account,at))
+            return dict(ok=True)
         if action not in actions_for(row,s,role,timeline):
             raise PermissionError()
         stage = row["stage"]
