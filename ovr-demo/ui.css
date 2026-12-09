@@ -366,3 +366,12 @@ summary.admin-row-grid:hover,.admin-row[open]>.admin-row-grid{background:#f0f7f7
 [data-section="1"] .fields{align-items:start}
 [data-wrap="1.location"]{grid-column:1/-1}
 .report-register{overflow:auto}.report-register table{width:100%;border-collapse:collapse}.report-register th,.report-register td{text-align:start;padding:.7rem;border-bottom:1px solid var(--line);white-space:nowrap}
+
+button.return-report{background:#a53d13;color:white;border-color:#a53d13}
+button.return-report:hover{background:#81300e}
+.report-row[hidden]{display:none!important}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.75rem;margin-block:1rem}
+.metrics>div{padding:1rem;border-radius:14px;background:#edf6f5;border-inline-start:4px solid #21796b;display:grid;gap:.35rem}
+.metrics strong{font-size:1.65rem;color:#174b4d}
+.private-marker{border-inline-start:4px solid #af6523}
+@media print{.private-marker,#flag-form{display:none!important}}
