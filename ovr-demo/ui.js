@@ -78,7 +78,11 @@ function refreshHeader() {
 }
 let reportFilter="all";
 
+let displayedPage=null;
 function render() {
+  const pageKey=JSON.stringify([state.account,current,current==="detail"?selected?.id:null]);
+  const navigating=displayedPage!==pageKey;
+  displayedPage=pageKey;
   activeAction=null;
   refreshHeader();
   const loggedIn=Boolean(state.account);
@@ -126,6 +130,12 @@ function render() {
   else if(current==="reports-register" && ["risk","admin"].includes(state.profile?.role)) reportRegister();
   else if (loggedIn) overview();
   else login();
+  if(navigating){
+    const main=document.getElementById("page");
+    main.tabIndex=-1;
+    main.focus({preventScroll:true});
+    window.scrollTo({top:0,left:0,behavior:"instant"});
+  }
 }
 function roleLabel() {
   const role=state.profile.role;
@@ -470,13 +480,13 @@ function overview() {
   };
   if(all){for(const id of ["inbox-query","inbox-from","inbox-to"]) on(id,"input",filterRows);filterRows();}
   on("register-reports","click",()=>{current="reports-register";render();});
-  on("inbox-new","click",()=>{current="new";render();window.scrollTo(0,0);});
+  on("inbox-new","click",()=>{current="new";render();});
   on("track","click",()=>{ current="track"; render(); });
   groups.forEach(([key])=>on("filter-"+key,"click",()=>{
     reportFilter=key;
     current="all-reports";
     render();
-    document.querySelector("#filter-"+key).focus();
+    document.querySelector("#filter-"+key).focus({preventScroll:true});
   }));
   visible.forEach((r,i)=>on("report-"+i,"click",()=>openReport(r.id)));
 }
@@ -681,7 +691,7 @@ function create() {
   configureForm(async data=>{
     if (!reporter) data[5]={...data[5],anonymous:true};
     tracking=await api("create",data);
-    current="receipt";render();window.scrollTo(0,0);
+    current="receipt";render();
   });
 }
 function receipt() {
