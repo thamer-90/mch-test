@@ -589,20 +589,22 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                        (account,ADMIN_USERNAME if account == ADMIN_ACCOUNT else registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account),"admin","active",None,1,now().isoformat()))
             return dict(success=True)
-        if self.path == "/api/department/approve" and self.command == "POST":
-            if account_role != "manager" or department is None:
+        if self.path in ("/api/department/approve", "/api/department/reject") and self.command == "POST":
+            if account_role not in ("admin", "manager") or (account_role == "manager" and department is None):
                 raise PermissionError()
             username = payload.get("username")
             if not isinstance(username, str):
                 raise Invalid("invalid")
-            candidate = db.execute("SELECT account FROM demo_accounts WHERE username=?", (username,)).fetchone()
-            if not candidate or not db.execute(
-                "UPDATE account_controls SET status='active' WHERE account=? AND role='reporter' AND status='pending' AND department=?",
-                (candidate["account"], department)
-            ).rowcount:
+            candidate = db.execute(
+                "SELECT d.account,c.department FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
+                "WHERE d.username=? AND c.role='reporter' AND c.status='pending'", (username,)
+            ).fetchone()
+            if not candidate or (account_role == "manager" and candidate["department"] != department):
                 raise PermissionError()
+            status = "active" if self.path.endswith("/approve") else "disabled"
+            db.execute("UPDATE account_controls SET status=? WHERE account=?", (status,candidate["account"]))
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
-                       (account,username,"reporter","active",department,0,now().isoformat()))
+                       (account,username,"reporter",status,candidate["department"],0,now().isoformat()))
             return dict(success=True)
         if self.path == "/api/admin/accounts":
             if account_role != "admin":
@@ -632,10 +634,10 @@ class Handler(BaseHTTPRequestHandler):
                 stats = dict(depts=Counter(r["sections"]["1"]["reporting"] for r in reports),
                              categories=Counter(c for r in reports for c in r["sections"].get("10",{}).get("category",[])))
             pending = []
-            if account_role == "manager":
+            if account_role in ("manager","admin") and not needs_setup:
                 pending = [dict(item) for item in db.execute(
-                    "SELECT d.username,d.display_name FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
-                    "WHERE c.role='reporter' AND c.status='pending' AND c.department=? ORDER BY d.display_name", (department,)
+                    "SELECT d.username,d.display_name,d.email,d.mobile,d.job_title,c.department FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
+                    "WHERE c.role='reporter' AND c.status='pending' AND (?='admin' OR c.department=?) ORDER BY d.display_name", (account_role,department)
                 )]
             return dict(account=account,profile=profile,reports=reports,stats=stats,pending_accounts=pending)
         if self.command != "POST":
