@@ -480,9 +480,10 @@ function overview() {
     const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,5);
     return '<section class="panel"><h2>' + title + '</h2>' + (sorted.length ? sorted.map(([i,count])=>'<div class="graph"><span>' + tr(labels[i]) + '</span><meter min="0" max="' + sorted[0][1] + '" value="' + count + '"></meter><strong>' + count + '</strong></div>').join("") : '<p class="muted">'+t("لا توجد بيانات بعد","No data yet")+'</p>') + '</section>';
   };
+  const needsAction=report=>!report.flagged && report.actions.length>0;
   const groups=[
     ["all",t("كل البلاغات","All reports"),reports],
-    ["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(r=>r.actions.length)],
+    ["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(needsAction)],
     ["open",t("قيد المتابعة","In progress"),reports.filter(r=>!["closed","returned"].includes(r.stage))],
     ["closed",t("المغلقة","Closed"),reports.filter(r=>r.stage==="closed")]
   ];
@@ -508,7 +509,7 @@ function overview() {
     (all?'<div class="admin-filters"><label>'+t("بحث برقم البلاغ أو القسم","Search by number or department")+'<input id="inbox-query" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input id="inbox-from" type="date"></label><label>'+t("إلى","Through")+'<input id="inbox-to" type="date"></label></div><p id="inbox-count" role="status"></p>':"")+
     (visible.length ? visible.map((r,i)=>'<button class="report-row" id="report-'+i+'"><span class="row-title"><b dir="ltr">'+esc(r.id)+
       '</b><small>'+tr(depts[r.sections["1"].reporting])+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
-      tr(stages[r.stage])+'</span>'+(r.actions.length?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
+      tr(stages[r.stage])+'</span>'+(needsAction(r)?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
       (flagged.includes(r)?'<span class="pill extreme">'+t("تجاوز المهلة","Overdue")+'</span>':"")+'</span><span class="row-arrow" aria-hidden="true">›</span></button>').join("") :
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
     (!all && state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
