@@ -4,6 +4,11 @@ import os
 import re
 import secrets
 import sqlite3
+import smtplib
+import ssl
+import threading
+import time
+from email.message import EmailMessage
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -133,6 +138,11 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 def init():
     with closing(connect()) as db, db:
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS mail_queue (
+                report TEXT, stage TEXT, account TEXT, attempts INTEGER DEFAULT 0,
+                due REAL NOT NULL, PRIMARY KEY(report,stage,account)
+            );
+            CREATE INDEX IF NOT EXISTS mail_due ON mail_queue(due);
             CREATE TABLE IF NOT EXISTS departments (
                 id INTEGER PRIMARY KEY, ar TEXT NOT NULL,en TEXT NOT NULL,active INTEGER NOT NULL,position INTEGER NOT NULL
             );
@@ -480,6 +490,93 @@ def view(row, s, role, timeline):
                 created=timeline["create"], closed_at=timeline.get("close") if row["stage"] == "closed" else None, workflow=timeline.get("workflow",1), role=role, actions=actions_for(row,s,role,timeline),
                 score=score(s) if role in ("risk","manager","admin") else None,
                 deadlines=deadlines(s,timeline) if row["stage"] != "returned" and role in ("risk","manager","admin") else {})
+
+
+def mail_enabled():
+    return all(os.environ.get(key) for key in ("OVR_SMTP_HOST", "OVR_MAIL_FROM", "OVR_PORTAL_URL")) and os.environ["OVR_PORTAL_URL"].startswith("https://")
+
+
+def mail_recipients(db, row, sections, timeline):
+    accounts = {r["account"]: (r["department"], r["email"]) for r in
+                db.execute("SELECT account,department,email FROM demo_accounts")}
+    directory = json.loads(os.environ.get("OVR_MAIL_DIRECTORY", "{}"))
+    for username, account in USERNAMES.items():
+        accounts[account] = (ROLES[account], directory.get(username))
+    addresses = {}
+    for account, (department, email) in accounts.items():
+        if not isinstance(email,str) or not re.fullmatch(r"[A-Za-z0-9._+%-]+@(?:moh\.gov\.sa|hhc\.med\.sa)", email, re.I):
+            continue
+        role,status,department,_ = account_control(db,account,department)
+        if status != "active" or role not in ("manager","reporter"):
+            continue
+        if account == row["owner"] and row["token"]:
+            continue
+        if row["stage"] == "returned":
+            if account == row["owner"]:
+                addresses[account] = email
+            continue
+        actor = access(row,sections,account,None,role,department)
+        if actor and set(actions_for(row,sections,actor,timeline)).intersection(
+                ("assess","respond","reporter-feedback","manager-feedback")):
+            addresses[account] = email
+    return addresses
+
+
+def enqueue_mail(db, report, sections, timeline):
+    if not mail_enabled():
+        return
+    row = db.execute("SELECT * FROM reports WHERE id=?", (report,)).fetchone()
+    accounts = mail_recipients(db,row,sections,timeline)
+    db.executemany("INSERT OR IGNORE INTO mail_queue(report,stage,account,due) VALUES (?,?,?,?)",
+                   [(report,row["stage"],account,time.time()) for account in accounts])
+
+
+def deliver_mail(address):
+    msg = EmailMessage()
+    msg["From"] = os.environ["OVR_MAIL_FROM"]
+    msg["To"] = address
+    msg["Subject"] = "OVR | إشعار بإجراء على بلاغ"
+    msg.set_content("لديك تحديث في منصة البلاغات. سجّل الدخول للاطلاع عليه.\n"
+                    "Please sign in to review your notification.\n" + os.environ["OVR_PORTAL_URL"])
+    port = int(os.environ.get("OVR_SMTP_PORT","587"))
+    context = ssl.create_default_context()
+    host = os.environ["OVR_SMTP_HOST"]
+    client = smtplib.SMTP_SSL(host,port,timeout=15,context=context) if port == 465 else smtplib.SMTP(host,port,timeout=15)
+    with client:
+        if port != 465:
+            client.starttls(context=context)
+        if os.environ.get("OVR_SMTP_USER"):
+            client.login(os.environ["OVR_SMTP_USER"],os.environ["OVR_SMTP_PASSWORD"])
+        client.send_message(msg)
+
+
+def process_mail():
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        job = db.execute("SELECT rowid,* FROM mail_queue WHERE due<=? ORDER BY due LIMIT 1",(time.time(),)).fetchone()
+        if not job:
+            return False
+        row = db.execute("SELECT * FROM reports WHERE id=?", (job["report"],)).fetchone()
+        address = None
+        if row and row["stage"] == job["stage"]:
+            address = mail_recipients(db,row,json.loads(row["sections"]),json.loads(row["timeline"])).get(job["account"])
+        db.execute("UPDATE mail_queue SET due=?,attempts=attempts+1 WHERE rowid=?",
+                   (time.time()+min(3600,120*2**min(job["attempts"],5)),job["rowid"]))
+    if address:
+        deliver_mail(address)
+    with closing(connect()) as db, db:
+        db.execute("DELETE FROM mail_queue WHERE rowid=? AND attempts=?",(job["rowid"],job["attempts"]+1))
+    return True
+
+
+def mail_worker():
+    while True:
+        try:
+            if process_mail():
+                continue
+        except Exception as error:
+            print("Notification delivery pending:",type(error).__name__,flush=True)
+        time.sleep(10)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -834,11 +931,15 @@ class Handler(BaseHTTPRequestHandler):
         timeline[action] = at
         db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
         db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))
+        if stage != row["stage"] and stage in ("assessment","response","feedback","returned"):
+            enqueue_mail(db,identifier,s,timeline)
         return dict(ok=True)
 
 
 if __name__ == "__main__":
     init()
+    if mail_enabled():
+        threading.Thread(target=mail_worker,daemon=True).start()
     port = int(os.environ.get("PORT", os.environ.get("OVR_PORT", "8765")))
     print(f"OVR demo: http://127.0.0.1:{port}", flush=True)
     ThreadingHTTPServer((os.environ.get("OVR_HOST","127.0.0.1"),port),Handler).serve_forever()
