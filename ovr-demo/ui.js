@@ -120,7 +120,7 @@ function render() {
     current="registrations";render();await refresh();
   });
   on("open-account","click",()=>{if(allowLeave()){current="account";render();}});
-  const isDraft=loggedIn && current==="new";
+  const isDraft=current==="new";
   const side=isDraft?'<aside class="draft-sidebar">'+button(t("إلغاء البلاغ","Cancel report"),"cancel-draft","cancel-draft")+'</aside>':"";
   const back=current!=="home" && !isDraft ? '<div class="controls">'+
     button(loggedIn?t("العودة للرئيسية","Back to dashboard"):t("تسجيل الدخول","Sign in"),"home","outline")+'</div>':"";
@@ -142,7 +142,9 @@ function render() {
   else if (current === "track") track();
   else if (current === "receipt") receipt();
   else if (current==="register" && !loggedIn) register();
-  else if ((current==="home" || state.profile?.needs_setup) && state.profile?.role==="admin") administration();
+  else if(state.profile?.role==="admin" && (state.profile.needs_setup || current==="admin-users")) administration();
+  else if(state.profile?.role==="admin" && current==="home") adminHome();
+  else if(state.profile?.role==="admin" && current==="admin-departments") departmentAdmin();
   else if(current==="registrations" && ["admin","manager"].includes(state.profile?.role)) registrations();
   else if (current==="account" && loggedIn) myAccount();
   else if(current==="reports-register" && ["risk","admin"].includes(state.profile?.role)) reportRegister();
@@ -180,7 +182,9 @@ function login() {
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
     '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+
-    button(t("إنشاء حساب","Create account"),"register","outline register-link")+'</section></div>';
+    button(t("إنشاء حساب","Create account"),"register","outline register-link")+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</section></div>';
+  on("guest-report","click",()=>{current="new";render();});
+  on("guest-track","click",()=>{current="track";render();});
   on("register","click",()=>{current="register";render();});
   on("show-password","click",e=>{
     const input=document.querySelector("#password");
@@ -259,6 +263,24 @@ function registrations(){
       notice(action==="approve"?t("تم اعتماد الحساب.","Account approved."):t("تم رفض طلب التسجيل.","Registration rejected."));
     }finally{controls.forEach(b=>b.disabled=false);}
   })));
+}
+function adminHome(){
+  const tiles=[["admin-departments",t("تعديل الأقسام","Manage departments")],["admin-users",t("تعديل المستخدمين","Manage users")],["reports-register",t("التقارير","Reports")]];
+  document.getElementById("page").innerHTML=profile(state.account)+'<nav class="admin-tiles">'+tiles.map(([id,label])=>button(label,id,"outline")).join("")+'</nav>';
+  tiles.forEach(([id])=>on(id,"click",()=>{current=id;render();}));
+}
+function departmentAdmin(){
+  const labels=field(1,"reporting").choices;
+  const inputs=(ar="",en="")=>'<label>'+t("الاسم بالعربية","Arabic name")+'<input name="ar" maxlength="120" required value="'+esc(ar)+'"></label><label>'+t("الاسم بالإنجليزية","English name")+'<input name="en" dir="ltr" maxlength="120" required value="'+esc(en)+'"></label>';
+  const page=document.getElementById("page");
+  page.innerHTML=heading(t("تعديل الأقسام","Manage departments"),"")+'<details class="panel"><summary>'+t("إضافة قسم","Add department")+'</summary><form class="admin-edit">'+inputs()+'<button>'+t("إضافة","Add")+'</button></form></details>'+schema.departments.map(id=>'<details class="panel"><summary>'+esc(tr(labels[id]))+'</summary><form data-id="'+id+'" class="admin-edit">'+inputs(...labels[id])+'<button>'+t("حفظ","Save")+'</button>'+button(t("حذف القسم","Remove department"),"remove-dept-"+id,"return-report")+'</form></details>').join("");
+  const update=async payload=>{await api("admin/departments",payload);schema=await api("schema");render();notice(t("تم تحديث الأقسام.","Department directory updated."));};
+  for(const form of page.querySelectorAll("form"))form.onsubmit=async e=>{
+    e.preventDefault();const id=form.dataset.id,save=form.querySelector("button");save.disabled=true;
+    try{await update({action:id===undefined?"add":"edit",id:Number(id),...Object.fromEntries(new FormData(form))});}
+    catch(err){notice(tr(errors[err.message]||errors.network),true);}finally{save.disabled=false;}
+  };
+  for(const id of schema.departments)on("remove-dept-"+id,"click",()=>{if(window.confirm(t("إزالة القسم من الاختيارات الجديدة؟ ","Remove this department from new selections? ")+tr(labels[id])))return update({action:"remove",id});});
 }
 async function administration() {
   const page=document.querySelector("#page");
@@ -410,7 +432,7 @@ function register() {
     } finally { submit.disabled=false; }
   });
 }
-async function refresh() { state = await api("state"); render(); }
+async function refresh() { state = await api("state"); schema = await api("schema"); render(); }
 function scoreInfo(score) {
   if (!score) return ["", ""];
   if (score <= 3) return ["low",t("منخفض","Low")];
@@ -429,7 +451,7 @@ function downloadRegister(rows) {
     "_rels/.rels":relationship("officeDocument","xl/workbook.xml"),
     "xl/workbook.xml":'<workbook xmlns="'+main+'" xmlns:r="'+rel+'"><sheets><sheet name="OVR" sheetId="1" r:id="rId1"/></sheets></workbook>',
     "xl/_rels/workbook.xml.rels":relationship("worksheet","worksheets/sheet1.xml"),
-    "xl/worksheets/sheet1.xml":'<worksheet xmlns="'+main+'"><cols><col min="1" max="5" width="25" customWidth="1"/></cols><sheetData>'+rows.map((row,i)=>'<row r="'+(i+1)+'">'+row.map((value,k)=>'<c r="'+String.fromCharCode(65+k)+(i+1)+'" t="inlineStr"><is><t>'+xmlText(value)+'</t></is></c>').join("")+'</row>').join("")+'</sheetData></worksheet>'
+    "xl/worksheets/sheet1.xml":'<worksheet xmlns="'+main+'"><cols><col min="1" max="6" width="25" customWidth="1"/></cols><sheetData>'+rows.map((row,i)=>'<row r="'+(i+1)+'">'+row.map((value,k)=>'<c r="'+String.fromCharCode(65+k)+(i+1)+'" t="inlineStr"><is><t>'+xmlText(value)+'</t></is></c>').join("")+'</row>').join("")+'</sheetData></worksheet>'
   };
   const word=n=>[n&255,(n>>>8)&255];
   const long=n=>[...word(n),...word(n>>>16)];
@@ -453,9 +475,9 @@ function downloadRegister(rows) {
   link.download="OVR-reports.xlsx";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 function reportRegister(){
-  const headers=[t("رقم البلاغ","Report number"),t("مستوى خطورة الحادثة","Incident Risk Level"),t("حالة البلاغ","Report status"),t("تاريخ رفع البلاغ","Submission date"),t("تاريخ إغلاق البلاغ","Closure date")];
+  const headers=[t("رقم البلاغ","Report number"),t("القسم المُبلّغ","Reporting department"),t("مستوى خطورة الحادثة","Incident Risk Level"),t("حالة البلاغ","Report status"),t("تاريخ رفع البلاغ","Submission date"),t("تاريخ إغلاق البلاغ","Closure date")];
   const page=document.querySelector("#page");
-  page.innerHTML=heading(t("التقارير","Reports"),"")+'<section class="panel"><div class="admin-filters"><label>'+t("رقم البلاغ","Report number")+'<input id="find-report" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input type="date" id="from-date"></label><label>'+t("إلى","Through")+'<input type="date" id="to-date"></label><label>'+headers[2]+'<select id="stage-filter"><option value="">'+t("الكل","All")+'</option>'+Object.entries(stages).map(([key,name])=>'<option value="'+key+'">'+esc(tr(name))+'</option>').join("")+'</select></label></div>'+button(t("تنزيل Excel","Download Excel"),"export-register")+'<div class="report-register" id="register-table"></div></section>';
+  page.innerHTML=heading(t("التقارير","Reports"),"")+'<section class="panel"><div class="admin-filters"><label>'+t("رقم البلاغ","Report number")+'<input id="find-report" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input type="date" id="from-date"></label><label>'+t("إلى","Through")+'<input type="date" id="to-date"></label><label>'+headers[3]+'<select id="stage-filter"><option value="">'+t("الكل","All")+'</option>'+Object.entries(stages).map(([key,name])=>'<option value="'+key+'">'+esc(tr(name))+'</option>').join("")+'</select></label></div>'+button(t("تنزيل Excel","Download Excel"),"export-register")+'<div class="report-register" id="register-table"></div></section>';
   const date=value=>value?new Date(Date.parse(value)+10800000).toISOString().slice(0,10):"";
   const val=id=>page.querySelector("#"+id).value;
   let rows=[];
@@ -464,7 +486,7 @@ function reportRegister(){
       const day=date(r.created);
       return r.id.toLowerCase().includes(val("find-report").trim().toLowerCase()) && (!val("stage-filter")||r.stage===val("stage-filter")) && (!val("from-date")||day>=val("from-date")) && (!val("to-date")||day<=val("to-date"));
     });
-    rows=results.map(r=>[r.id,r.score?scoreInfo(r.score)[1]+" ("+r.score+")":t("لم يُقيّم","Not assessed"),tr(stages[r.stage]),date(r.created),date(r.closed_at)]);
+    rows=results.map(r=>[r.id,tr(field(1,"reporting").choices[r.sections[1].reporting]),r.score?scoreInfo(r.score)[1]+" ("+r.score+")":t("لم يُقيّم","Not assessed"),tr(stages[r.stage]),date(r.created),date(r.closed_at)]);
     page.querySelector("#register-table").innerHTML='<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+rows.map((row,i)=>'<tr>'+row.map((value,k)=>'<td>'+(k===0?button(esc(value),"register-"+i,"outline"):esc(value))+'</td>').join("")+'</tr>').join("")+'</tbody></table>'+(!rows.length?t("لا توجد نتائج","No results"):"");
     results.forEach((r,i)=>on("register-"+i,"click",()=>openReport(r.id)));
   };
@@ -610,6 +632,14 @@ function configureForm(submit) {
   const form=document.querySelector("#ovr-form");
   const wrap=(n,k)=>form.querySelector('[data-wrap="'+n+'.'+k+'"]');
   const section=n=>form.querySelector('[data-section="'+n+'"]');
+  if(activeAction==="assess" && section(7) && section(12)){
+    const matrixSection=section(12);
+    const group=document.createElement("div");
+    group.className="wide embedded-risk";group.dataset.section="12";
+    const title=document.createElement("h3");title.textContent=tr(schema.sections[12].label);
+    group.append(title,matrixSection.querySelector(".fields"));matrixSection.remove();
+    section(7).querySelector(".fields").append(group);
+  }
   const show=(el,visible)=>{if (el) el.hidden=!visible;};
   const sync=()=>{
     const val=(n,k)=>wrap(n,k)?.querySelector("[data-field]");
@@ -745,14 +775,14 @@ function create() {
 }
 function receipt() {
   document.querySelector("#page").innerHTML=heading(t("تم استلام البلاغ","Report submitted"),t("احتفظ برقم البلاغ للرجوع إليه.","Keep the reference for future use."))+'<section class="panel receipt"><code dir="ltr">'+esc(tracking.id)+'</code>'+
-    (tracking.token?'<p>'+t("البلاغ مجهول. احفظ المفتاح الآن لتتبّع الرد، إذ يُعرض هنا مرة واحدة فقط.","This report is anonymous. Save the tracking key now. It is displayed only here.")+'</p><code dir="ltr">'+esc(tracking.token)+'</code>':'')+
+    (tracking.token?'<p>'+t("البلاغ مجهول. احفظ المفتاح الآن لتتبّع الرد، إذ يُعرض هنا مرة واحدة فقط.","This report is anonymous. Save the tracking key now. It is displayed only here.")+'</p><code dir="ltr">'+esc(/^\d{6}$/.test(tracking.token)?tracking.token.slice(0,3)+"-"+tracking.token.slice(3):tracking.token)+'</code>':'')+
     button(t("عرض البلاغ","Open report"),"open-receipt")+'</section>';
   on("open-receipt","click",()=>openReport(tracking.id,tracking.token));
 }
 function track() {
   document.querySelector("#page").innerHTML=heading(t("تتبّع بلاغ مجهول","Track anonymous report"),t("أدخل رقم البلاغ ومفتاح التتبّع.","Enter the report reference and private tracking key."))+
     '<form id="tracking" class="panel"><label>'+t("رقم البلاغ","Report reference")+'<input id="ref" dir="ltr" required autocomplete="off"></label><label>'+t("مفتاح التتبّع","Tracking key")+'<input id="key" dir="ltr" required autocomplete="off" type="password"></label><button>'+t("فتح البلاغ","Open report")+'</button></form>';
-  on("tracking","submit",e=>{ e.preventDefault();return openReport(document.querySelector("#ref").value.trim().toUpperCase(),document.querySelector("#key").value.trim()); });
+  on("tracking","submit",e=>{ e.preventDefault();return openReport(document.querySelector("#ref").value.trim().toUpperCase(),document.querySelector("#key").value.trim().replace(/[٠-٩]/g,c=>String("٠١٢٣٤٥٦٧٨٩".indexOf(c)))); });
 }
 async function openReport(id,token) {
   selected=await api("report",{id,token});
@@ -805,6 +835,7 @@ function sectionSummary(n,record,r) {
     return '<div><dt>'+tr(f.label)+'</dt><dd>'+esc(display||"—")+'</dd></div>';
   }).join("");
   let extra="";
+  if(n===5 && record?.anonymous && r.role==="risk")return '<section class="panel summary"><h2>'+tr(schema.sections[5].label)+'</h2>'+button(t("إظهار بيانات المُبلّغ","Show reporter details"),"reveal-reporter","outline")+'<dl id="private-reporter" hidden></dl></section>';
   if (n===5) extra='<div><dt>'+t("تاريخ البلاغ","Report date")+'</dt><dd>'+dateTime(r.created)+'</dd></div>';
   if (n===11) extra='<div><dt>'+t("حالة الإغلاق","Closure status")+'</dt><dd>'+tr(stages[r.stage])+'</dd></div>'+deadlineHTML(r);
   if (n===12 && record) extra=matrixHTML(String(record.impact),String(record.likelihood),["risk","admin"].includes(r.role));
@@ -838,6 +869,16 @@ function detail() {
       (r.owner_flag_count?'<p>'+t("عدد الأوسمة المرتبطة بحساب المُبلّغ: ","Flags linked to this reporter account: ")+r.owner_flag_count+'</p>':"")+'</aside>':"")+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
     '<div class="summaries">'+numbers.map(n=>sectionSummary(n,r.sections[n],r)).join("")+'</div>'+printDocument(r);
+  on("reveal-reporter","click",async e=>{
+    const toggle=e.currentTarget,box=document.getElementById("private-reporter");
+    if(!box.hidden){box.hidden=true;box.replaceChildren();toggle.textContent=t("إظهار بيانات المُبلّغ","Show reporter details");return;}
+    toggle.disabled=true;
+    try{
+      const info=await api("reporter-details",tracking);
+      box.innerHTML=schema.sections[5].fields.filter(f=>f.key!=="anonymous" && info[f.key]).map(f=>'<div><dt>'+esc(tr(f.label))+'</dt><dd>'+esc(info[f.key])+'</dd></div>').join("");
+      box.hidden=false;toggle.textContent=t("إخفاء بيانات المُبلّغ","Hide reporter details");
+    }finally{toggle.disabled=false;}
+  });
   on("print","click",()=>window.print());
   const save=async (action,data={})=>{
     await api("action",{...tracking,action,...data});
@@ -954,7 +995,7 @@ on("language","click",()=>{
   }
 });
 (async ()=>{
-  try { schema=await api("schema");await refresh(); }
+  try { await refresh(); }
   catch { app.textContent=t("تعذّر بدء النظام.","Could not initialize the system."); }
 })();
 setInterval(async ()=>{
