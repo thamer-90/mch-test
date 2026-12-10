@@ -728,7 +728,7 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2, **({"short_tracking":True} if token else {})})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             return dict(id=identifier,token=token)
-        if self.path not in ("/api/report","/api/action","/api/reporter-details"):
+        if self.path not in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags"):
             raise LookupError()
         identifier, token = payload.get("id"), payload.get("token")
         if not isinstance(identifier,str) or (token is not None and not isinstance(token,str)):
@@ -752,6 +752,19 @@ class Handler(BaseHTTPRequestHandler):
         role = access(row,s,account,token,account_role,department)
         if not role:
             raise LookupError()
+        if self.path == "/api/owner-flags":
+            if role != "risk" or not row["owner"]:
+                raise PermissionError()
+            owner = row["owner"]
+            flags = [dict(item) for item in db.execute(
+                "SELECT report,kind,reason FROM report_flags WHERE flagged_owner=? ORDER BY rowid DESC", (owner,)
+            )]
+            if not flags:
+                return dict(flags=[],names=[],username="")
+            employee = db.execute("SELECT display_name,username FROM demo_accounts WHERE account=?", (owner,)).fetchone()
+            names = [employee["display_name"]]*2 if employee else ACCOUNT_NAMES.get(owner, ["",""])
+            username = employee["username"] if employee else next((name for name,key in USERNAMES.items() if key==owner),"")
+            return dict(flags=flags,names=names,username=username)
         if self.path == "/api/reporter-details":
             if role != "risk" or not row["token"]:
                 raise PermissionError()
@@ -765,6 +778,17 @@ class Handler(BaseHTTPRequestHandler):
                 result["owner_flag_count"] = db.execute("SELECT COUNT(*) FROM report_flags WHERE flagged_owner=?", (row["owner"],)).fetchone()[0]
             return result
         action = payload.get("action")
+        if action == "clear-owner-flag":
+            if role != "risk" or not row["owner"]:
+                raise PermissionError()
+            flagged_report = payload.get("report")
+            if not isinstance(flagged_report,str):
+                raise Invalid("invalid")
+            changed = db.execute("UPDATE report_flags SET flagged_owner=NULL WHERE report=? AND flagged_owner=?",
+                                 (flagged_report,row["owner"])).rowcount
+            if changed:
+                db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)",(flagged_report,action,account,at))
+            return dict(ok=True)
         if action in ("flag", "unflag"):
             if role not in ("risk","admin"):
                 raise PermissionError()
