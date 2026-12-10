@@ -399,3 +399,8 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
 #page .controls button[id^="action-"].return-report:hover{background:#901c20;border-color:#901c20}
 #page .controls #manage-flag{background:#b54708;border-color:#b54708;color:#fff}
 #page .controls #manage-flag:hover{background:#903806;border-color:#903806}
+
+.admin-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:1rem;max-width:60rem;margin:1.5rem auto}
+.admin-tiles button{min-height:6rem;font-size:1.15rem;border-radius:15px;box-shadow:0 5px 18px #12374c12}
+.embedded-risk{border-block-start:1px solid var(--line);padding-block-start:.8rem}
+@media print{#private-reporter,#reveal-reporter{display:none!important}}
