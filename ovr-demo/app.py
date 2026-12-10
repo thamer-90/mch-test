@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from schema import APPROVED_DEPARTMENTS, DEPARTMENT_CODES, SECTIONS
+from schema import DEPTS, APPROVED_DEPARTMENTS, DEPARTMENT_CODES, SECTIONS
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("OVR_DB", ROOT / "ovr-demo.sqlite3"))
@@ -133,6 +133,9 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 def init():
     with closing(connect()) as db, db:
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS departments (
+                id INTEGER PRIMARY KEY, ar TEXT NOT NULL,en TEXT NOT NULL,active INTEGER NOT NULL,position INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS report_flags (
                 report TEXT PRIMARY KEY, kind TEXT NOT NULL, reason TEXT NOT NULL,
                 original TEXT, flagged_owner TEXT
@@ -173,6 +176,9 @@ def init():
             );
         """)
         db.execute("UPDATE reports SET stage='feedback' WHERE stage='release'")
+        db.executemany("INSERT OR IGNORE INTO departments VALUES (?,?,?,?,?)",
+                       [(i,labels[0],labels[1],int(i in APPROVED_DEPARTMENTS),
+                         APPROVED_DEPARTMENTS.index(i) if i in APPROVED_DEPARTMENTS else i+1000) for i,labels in enumerate(DEPTS)])
         columns = {row["name"] for row in db.execute("PRAGMA table_info(demo_accounts)")}
         for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
@@ -212,6 +218,31 @@ def verify_password(password, stored):
     return secrets.compare_digest(password_hash(password, salt), expected)
 
 
+def active_departments(db):
+    return [row[0] for row in db.execute("SELECT id FROM departments WHERE active=1 ORDER BY position,id")]
+
+
+def manage_departments(db,payload):
+    action = payload.get("action")
+    key = payload.get("id")
+    if action != "add" and (type(key) is not int or key not in active_departments(db)):
+        raise Invalid("invalid")
+    if action == "remove":
+        db.execute("UPDATE departments SET active=0 WHERE id=?", (key,))
+        return dict(ok=True)
+    ar,en = payload.get("ar"),payload.get("en")
+    if action not in ("add","edit") or not all(isinstance(x,str) and 1 <= len(x.strip()) <= 120 for x in (ar,en)):
+        raise Invalid("invalid")
+    ar,en = ar.strip(),en.strip()
+    if db.execute("SELECT 1 FROM departments WHERE active=1 AND (ar=? OR en=? COLLATE NOCASE) AND id!=?",(ar,en,key if action=="edit" else -1)).fetchone():
+        raise Invalid("invalid")
+    if action=="add":
+        db.execute("INSERT INTO departments(ar,en,active,position) SELECT ?,?,1,coalesce(max(position),0)+1 FROM departments",(ar,en))
+    else:
+        db.execute("UPDATE departments SET ar=?,en=? WHERE id=?",(ar,en,key))
+    return dict(ok=True)
+
+
 def manage_accounts(db, method, payload, actor, at):
     if method == "GET":
         accounts = [(user,key,ACCOUNT_NAMES[key],None,ROLES[key],False) for user,key in USERNAMES.items()]
@@ -239,7 +270,7 @@ def manage_accounts(db, method, payload, actor, at):
         raise Invalid("invalid")
     original_department = registered["department"] if registered else ROLES[target]
     _, _, current_department, override = account_control(db, target, original_department)
-    if role in ("reporter","manager") and (type(department) is not int or (department not in APPROVED_DEPARTMENTS and department != current_department)):
+    if role in ("reporter","manager") and (type(department) is not int or (department not in active_departments(db) and department != current_department)):
         raise Invalid("invalid")
     if role in ("admin","risk"):
         department = None
@@ -260,7 +291,7 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def validate(number, payload, sections):
+def validate(number, payload, sections, departments=None):
     raw = payload.get(str(number), {})
     if not isinstance(raw, dict):
         raise Invalid("invalid")
@@ -289,9 +320,9 @@ def validate(number, payload, sections):
                 raise Invalid("required")
         elif kind in ("select", "multi"):
             values = value if kind == "multi" else [value]
-            if not isinstance(values, list) or any(type(x) is not int or not 0 <= x < len(options) for x in values):
-                raise Invalid("invalid")
-            if number == 1 and key in ("reporting", "responding", "involved") and any(x not in APPROVED_DEPARTMENTS for x in values):
+            department_field = number == 1 and key in ("reporting", "responding", "involved")
+            allowed = departments if department_field and departments is not None else APPROVED_DEPARTMENTS if department_field else range(len(options))
+            if not isinstance(values, list) or any(type(x) is not int or x not in allowed for x in values):
                 raise Invalid("invalid")
             if number == 9 and len(values) > 3:
                 raise Invalid("factors")
@@ -322,8 +353,8 @@ def score(sections):
 
 
 def deadlines(s, timeline):
-    discovered = datetime.fromisoformat(s["1"]["discovery"]).replace(tzinfo=LOCAL)
-    result = {"receipt": discovered + timedelta(hours=24)}
+    submitted = datetime.fromisoformat(timeline["create"])
+    result = {"receipt": submitted + timedelta(hours=24)}
     if "review" in timeline and (score(s) or 99) <= 6:
         result["response"] = datetime.fromisoformat(timeline["review"]) + timedelta(days=10)
     if "respond" in timeline:
@@ -348,7 +379,7 @@ TRACKING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 
 def create_tracking_key():
-    return "".join(secrets.choice(TRACKING_ALPHABET) for _ in range(6))
+    return f"{secrets.randbelow(1000000):06d}"
 
 
 def matches_tracking_key(stored, provided):
@@ -357,7 +388,7 @@ def matches_tracking_key(stored, provided):
     if secrets.compare_digest(stored, digest(provided)):
         return True
     compact = re.sub(r"[\s-]", "", provided).upper()
-    if len(compact) == 6 and all(char in TRACKING_ALPHABET for char in compact):
+    if len(compact) == 6 and all(char in TRACKING_ALPHABET+"01" for char in compact):
         return secrets.compare_digest(stored, digest(compact))
     if len(compact) != 16 or not all(char in TRACKING_ALPHABET for char in compact):
         return False
@@ -424,6 +455,8 @@ def view(row, s, role, timeline):
         "owner": (*range(1,5),6,14,16,*( (13,) if row["stage"] in ("feedback", "closed") else () )),
     }[role]
     visible = {str(n): s[str(n)] for n in permitted if str(n) in s}
+    if row["token"] and "5" in visible:
+        visible["5"] = {"anonymous":True}
     if role not in ("risk","admin") and "14" in visible:
         visible["14"] = {k:v for k,v in visible["14"].items() if k in ("shared","satisfied","comments")}
     if role not in ("risk","admin") and "11" in visible:
@@ -473,7 +506,13 @@ class Handler(BaseHTTPRequestHandler):
             file, content = STATIC[self.path]
             return self.send((ROOT / file).read_bytes(), content=content)
         if self.path == "/api/schema":
-            return self.send(dict(sections=SECTIONS, email_domains=EMAIL_DOMAINS, departments=APPROVED_DEPARTMENTS))
+            with closing(connect()) as db:
+                rows = db.execute("SELECT * FROM departments ORDER BY id").fetchall()
+            choices = [[row["ar"],row["en"]] for row in rows]
+            fields = [dict(f,choices=choices) if f["key"] in ("reporting","responding","involved") else f for f in SECTIONS[1]["fields"]]
+            sections = {**SECTIONS,1:dict(SECTIONS[1],fields=fields)}
+            active = [row["id"] for row in sorted(rows,key=lambda row:row["position"]) if row["active"]]
+            return self.send(dict(sections=sections,email_domains=EMAIL_DOMAINS,departments=active))
         self.dispatch({})
 
     def do_POST(self):
@@ -520,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
                             if len(password) < 8 or password == "12345678":
                                 raise Invalid("password_policy")
                             name, department = payload.get("name"), payload.get("department")
-                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or department not in APPROVED_DEPARTMENTS:
+                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or department not in active_departments(db):
                                 raise Invalid("invalid")
                             account = "reporter-demo_" + secrets.token_hex(12)
                             stored = stored_password(password)
@@ -606,6 +645,10 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                        (account,username,"reporter",status,candidate["department"],0,now().isoformat()))
             return dict(success=True)
+        if self.path == "/api/admin/departments" and self.command == "POST":
+            if account_role != "admin":
+                raise PermissionError()
+            return manage_departments(db,payload)
         if self.path == "/api/admin/accounts":
             if account_role != "admin":
                 raise PermissionError()
@@ -665,11 +708,9 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("UPDATE demo_accounts SET mobile=? WHERE account=?", (mobile,account))
             return dict(success=True)
         if self.path == "/api/create":
-            if not account:
-                raise PermissionError()
             s = {}
             for n in (1,3,2,4,5,6):
-                s[str(n)] = validate(n,payload,s)
+                s[str(n)] = validate(n,payload,s,active_departments(db) if n==1 else None)
             anonymous = s["5"]["anonymous"]
             if not anonymous and (not account or account_role != "reporter" or s["1"]["reporting"] != department):
                 raise PermissionError()
@@ -687,7 +728,7 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2, **({"short_tracking":True} if token else {})})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             return dict(id=identifier,token=token)
-        if self.path not in ("/api/report","/api/action"):
+        if self.path not in ("/api/report","/api/action","/api/reporter-details"):
             raise LookupError()
         identifier, token = payload.get("id"), payload.get("token")
         if not isinstance(identifier,str) or (token is not None and not isinstance(token,str)):
@@ -711,6 +752,10 @@ class Handler(BaseHTTPRequestHandler):
         role = access(row,s,account,token,account_role,department)
         if not role:
             raise LookupError()
+        if self.path == "/api/reporter-details":
+            if role != "risk" or not row["token"]:
+                raise PermissionError()
+            return s["5"]
         if self.path == "/api/report":
             result = view(row,s,role,timeline)
             if role in ("risk","admin"):
