@@ -177,12 +177,12 @@ function login() {
     '<section class="access-intro"><div class="access-art" aria-hidden="true"><i></i><i></i><i></i></div><div class="access-copy"><h1>'+
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
     t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
-    '</p></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
+    '</p><div class="guest-actions">'+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</div></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
     '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+
-    button(t("إنشاء حساب","Create account"),"register","outline register-link")+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</section></div>';
+    button(t("إنشاء حساب","Create account"),"register","outline register-link")+'</section></div>';
   on("guest-report","click",()=>{current="new";render();});
   on("guest-track","click",()=>{current="track";render();});
   on("register","click",()=>{current="register";render();});
@@ -265,27 +265,65 @@ function registrations(){
   })));
 }
 function adminHome(){
-  const tiles=[["admin-departments",t("تعديل الأقسام","Manage departments")],["admin-users",t("تعديل المستخدمين","Manage users")],["reports-register",t("التقارير","Reports")]];
-  document.getElementById("page").innerHTML=profile(state.account)+'<nav class="admin-tiles">'+tiles.map(([id,label])=>button(label,id,"outline")).join("")+'</nav>';
+  const tiles=[["admin-departments",t("تعديل الأقسام","Manage departments")],["admin-users",t("تعديل المستخدمين","Manage users")],["reports-register",t("التقارير","Reports")],["admin-reports",t("البلاغات","Incident inbox")]];
+  document.getElementById("page").innerHTML=profile(state.account)+'<nav class="admin-tiles">'+tiles.map(([id,label],i)=>'<button class="admin-tile" id="'+id+'"><span aria-hidden="true">'+'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+["M3 21h18M5 21V5l9-2v18m0-13h5v13M8 8h2m-2 4h2m-2 4h2","M16 21v-2a5 5 0 0 0-5-5H8a5 5 0 0 0-5 5v2m16-7a5 5 0 0 1 3 5M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm4-4a4 4 0 0 1 0 8","M4 3v17h17M8 16v-4m5 4V7m5 9v-6","M3 14l3-9h12l3 9v5H3Zm0 0h6l1 2h4l1-2h6"][i]+'"/></svg>'+'</span><strong>'+esc(label)+'</strong></button>').join("")+'</nav>';
   tiles.forEach(([id])=>on(id,"click",()=>{current=id;render();}));
 }
+function directoryPage(items,offset,draw){
+  const size=8, pages=Math.max(1,Math.ceil(items.length/size));
+  const page=Math.min(offset,pages-1);
+  return {items:items.slice(page*size,(page+1)*size),footer:pages===1?"":'<nav class="dir-pages">'+button(t("السابق","Previous"),"dir-prev","outline")+'<span>'+t("صفحة ","Page ")+(page+1)+' / '+pages+'</span>'+button(t("التالي","Next"),"dir-next","outline")+'</nav>',bind(){
+    for(const [id,next] of [["dir-prev",page-1],["dir-next",page+1]]){
+      const el=document.getElementById(id);
+      if(el){el.disabled=next<0||next>=pages;el.onclick=()=>draw(next);}
+    }
+  }};
+}
+function directoryDialog(title,body){
+  const dialog=document.createElement("dialog");
+  dialog.className="directory-dialog";
+  dialog.setAttribute("aria-labelledby","directory-title");
+  dialog.innerHTML='<header><h2 id="directory-title">'+esc(title)+'</h2>'+button(t("إغلاق","Close"),"directory-close","outline")+'</header>'+body+'<p role="status" class="dialog-status"></p>';
+  document.body.append(dialog);
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  dialog.querySelector("#directory-close").onclick=()=>dialog.close();
+  dialog.showModal();
+  return dialog;
+}
 function departmentAdmin(){
-  const labels=field(1,"reporting").choices;
-  const inputs=(ar="",en="")=>'<label>'+t("الاسم بالعربية","Arabic name")+'<input name="ar" maxlength="120" required value="'+esc(ar)+'"></label><label>'+t("الاسم بالإنجليزية","English name")+'<input name="en" dir="ltr" maxlength="120" required value="'+esc(en)+'"></label>';
   const page=document.getElementById("page");
-  page.innerHTML=heading(t("تعديل الأقسام","Manage departments"),"")+'<details class="panel"><summary>'+t("إضافة قسم","Add department")+'</summary><form class="admin-edit">'+inputs()+'<button>'+t("إضافة","Add")+'</button></form></details>'+schema.departments.map(id=>'<details class="panel"><summary>'+esc(tr(labels[id]))+'</summary><form data-id="'+id+'" class="admin-edit">'+inputs(...labels[id])+'<button>'+t("حفظ","Save")+'</button>'+button(t("حذف القسم","Remove department"),"remove-dept-"+id,"return-report")+'</form></details>').join("");
-  const update=async payload=>{await api("admin/departments",payload);schema=await api("schema");render();notice(t("تم تحديث الأقسام.","Department directory updated."));};
-  for(const form of page.querySelectorAll("form"))form.onsubmit=async e=>{
-    e.preventDefault();const id=form.dataset.id,save=form.querySelector("button");save.disabled=true;
-    try{await update({action:id===undefined?"add":"edit",id:Number(id),...Object.fromEntries(new FormData(form))});}
-    catch(err){notice(tr(errors[err.message]||errors.network),true);}finally{save.disabled=false;}
-  };
-  for(const id of schema.departments)on("remove-dept-"+id,"click",()=>{if(window.confirm(t("إزالة القسم من الاختيارات الجديدة؟ ","Remove this department from new selections? ")+tr(labels[id])))return update({action:"remove",id});});
+  page.innerHTML=heading(t("إدارة الأقسام","Department directory"),"")+'<section class="panel directory-panel"><div class="dir-toolbar"><label>'+t("بحث باسم القسم","Search departments")+'<input type="search" id="dept-search"></label>'+button(t("إضافة قسم","Add department"),"dept-new")+'</div><div id="dept-results"></div></section>';
+  const search=page.querySelector("#dept-search"),results=page.querySelector("#dept-results");
+  let offset=0;
+  const names=id=>field(1,"reporting").choices[id];
+  function edit(id,remove=false){
+    const existing=id!=null;
+    const [ar,en]=existing?names(id):["",""];
+    const title=remove?t("إزالة القسم","Remove department"):existing?t("تعديل القسم","Edit department"):t("إضافة قسم","Add department");
+    const formBody=remove?'<p>'+esc(tr(names(id)))+'</p><p>'+t("سيُزال القسم من الاختيارات الجديدة وتُحفظ بلاغاته السابقة.","The department will be removed from new selections. Its historical reports will be retained.")+'</p>':
+      '<label>'+t("الاسم بالعربية","Arabic name")+'<input name="ar" dir="rtl" required maxlength="120" value="'+esc(ar)+'"></label><label>'+t("الاسم بالإنجليزية","English name")+'<input name="en" dir="ltr" required maxlength="120" value="'+esc(en)+'"></label>';
+    const dialog=directoryDialog(title,'<form>'+formBody+'<button type="submit" class="'+(remove?"return-report":"")+'">'+(remove?t("تأكيد الإزالة","Confirm removal"):t("حفظ القسم","Save department"))+'</button></form>');
+    dialog.querySelector("form").onsubmit=async e=>{
+      e.preventDefault();const submit=e.submitter;submit.disabled=true;
+      try{
+        await api("admin/departments",{action:remove?"remove":existing?"edit":"add",id,...Object.fromEntries(new FormData(e.target))});
+        schema=await api("schema");dialog.close();draw();notice(t("تم تحديث الأقسام.","Departments updated."));
+      }catch(err){dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}finally{submit.disabled=false;}
+    };
+  }
+  function draw(){
+    const query=search.value.trim().toLowerCase();
+    const ids=schema.departments.filter(id=>names(id).some(name=>name.toLowerCase().includes(query))).sort((a,b)=>tr(names(a)).localeCompare(tr(names(b)),lang?"en":"ar"));
+    const pager=directoryPage(ids,offset,next=>{offset=next;draw();});
+    results.innerHTML='<div class="dept-grid">'+pager.items.map(id=>'<article><strong>'+esc(tr(names(id)))+'</strong><small dir="auto">'+esc(names(id)[lang?0:1])+'</small><div>'+button(t("تعديل","Edit"),"dept-edit-"+id,"outline")+button(t("إزالة","Remove"),"dept-remove-"+id,"dept-remove")+'</div></article>').join("")+'</div>'+(ids.length?"":t("لا توجد أقسام مطابقة.","No matching departments."))+pager.footer;
+    pager.bind();for(const id of pager.items){on("dept-edit-"+id,"click",()=>edit(id));on("dept-remove-"+id,"click",()=>edit(id,true));}
+  }
+  search.oninput=()=>{offset=0;draw();};on("dept-new","click",()=>edit(null));draw();
 }
 async function administration() {
   const page=document.querySelector("#page");
-  page.innerHTML='<div class="admin-dashboard"><section class="admin-hero"><div><h1>'+t("لوحة إدارة النظام","Administration dashboard")+'</h1><p>'+t("طلبات التسجيل وحسابات الموظفين والصلاحيات","Registration requests, employee accounts and permissions")+'</p></div>'+
-    (state.profile.needs_setup?"":button(t("إدارة البلاغات","Manage reports"),"admin-reports","outline"))+'</section>'+
+  page.innerHTML='<div class="admin-dashboard"><section class="admin-hero"><div><h1>'+t("إدارة المستخدمين","User management")+'</h1><p>'+t("طلبات التسجيل وحسابات الموظفين والصلاحيات","Registration requests, employee accounts and permissions")+'</p></div>'+
+    ""+'</section>'+
     '<details class="panel registration admin-security"><summary>'+t("تغيير كلمة مرور الأدمن","Change admin password")+'</summary><form id="admin-password" class="access-card">'+
     '<label>'+t("كلمة المرور الحالية","Current password")+'<input name="current" type="password" autocomplete="current-password" required></label>'+
     '<label>'+t("كلمة المرور الجديدة","New password")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>'+
@@ -295,7 +333,7 @@ async function administration() {
     '<label>'+t("الدور","Role")+'<select id="admin-role"></select></label><label>'+t("الحالة","Status")+'<select id="admin-status"></select></label></div>'+
     '<div id="admin-list">'+t("جارٍ تحميل الحسابات…","Loading accounts…")+'</div></section><details class="panel admin-audit"><summary>'+
     t("سجل تغييرات الحسابات","Account activity")+'</summary><div id="admin-audit"></div></details></div>';
-  on("admin-reports","click",()=>{current="admin-reports";render();});
+
   on("admin-password","submit",async e=>{
     e.preventDefault();
     const values=new FormData(e.target);
@@ -330,7 +368,7 @@ async function administration() {
   statusFilter.innerHTML=all+options(statuses);
   const stats=page.querySelector("#admin-stats");
   const count=page.querySelector("#admin-count");
-  let data;
+  let data,offset=0;
   const draw=()=>{
     const query=search.value.trim().toLowerCase();
     const accounts=data.accounts.filter(a=>
@@ -340,22 +378,27 @@ async function administration() {
     count.textContent=t("عدد النتائج: ","Results: ")+accounts.length;
     stats.innerHTML=statuses.map(status=>'<button type="button" class="admin-stat '+status+'" data-status="'+status+'" aria-pressed="'+(statusFilter.value===status)+'"><span>'+
       labels[status]+'</span><strong>'+data.accounts.filter(a=>a.status===status).length+'</strong></button>').join("");
-    list.innerHTML=accounts.length?accounts.map(a=>{
+    const pager=directoryPage(accounts,offset,next=>{offset=next;draw();});
+    list.innerHTML=accounts.length?pager.items.map(a=>{
       const editable=!a.protected && a.username!==state.profile.username;
       const dept=a.department==null?"—":tr(departments[a.department])||"—";
       const identity='<span class="admin-person"><strong>'+esc(tr(a.names))+'</strong><small><bdi>'+esc(a.username)+'</bdi>'+
         (a.email?' · <bdi>'+esc(a.email)+'</bdi>':"")+'</small></span><span class="admin-dept">'+esc(dept)+'</span><span class="admin-role">'+esc(labels[a.role])+
         '</span><span class="admin-state '+a.status+'">'+esc(labels[a.status])+'</span>';
       if(!editable) return '<div class="admin-row"><div class="admin-row-grid">'+identity+'<small>'+t("حساب محمي","Protected")+'</small></div></div>';
-      return '<details class="admin-row"><summary class="admin-row-grid">'+identity+'<span class="admin-row-edit">'+t("تعديل","Edit")+
-        '</span></summary><form class="admin-edit admin-account" data-username="'+esc(a.username)+'">'+
+      return '<div class="admin-row"><div class="admin-row-grid">'+identity+button(t("إدارة","Manage"),"account-"+a.username,"outline")+'</div><template><form class="admin-edit admin-account" data-username="'+esc(a.username)+'">'+
         '<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk","admin"],a.role)+'</select></label>'+
         '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
         '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
         departmentOptions(departments,(name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>',a.department)+'</select></label>'+
         '<label>'+t("كلمة مرور جديدة (اختياري)","New password (optional)")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>'+
-        '<button>'+t("حفظ الحساب","Save account")+'</button></form></details>';
+        '<button>'+t("حفظ الحساب","Save account")+'</button></form></template></div>';
     }).join(""):'<p>'+t("لا توجد نتائج.","No results.")+'</p>';
+    list.insertAdjacentHTML("beforeend",pager.footer);pager.bind();
+    for(const a of pager.items)on("account-"+a.username,"click",e=>{
+      const dialog=directoryDialog(tr(a.names),e.currentTarget.closest(".admin-row").querySelector("template").innerHTML);
+      dialog.querySelector("form").addEventListener("submit",e=>saveAccount(e,dialog));
+    });
     audit.innerHTML=data.audit.map(item=>'<p><bdi>'+esc(item.target)+'</bdi> · '+esc(labels[item.role])+' · '+esc(labels[item.status])+
       ' · '+esc(dateTime(item.at))+(item.password_reset?' · '+t("تغيير كلمة المرور","Password changed"):"")+'</p>').join("") ||
       '<p>'+t("لا توجد تغييرات بعد.","No changes yet.")+'</p>';
@@ -370,17 +413,17 @@ async function administration() {
     notice(tr(errors[err.message]||errors.network),true);
     return;
   }
-  search.addEventListener("input",draw);
-  roleFilter.addEventListener("change",draw);
-  statusFilter.addEventListener("change",draw);
+  search.addEventListener("input",()=>{offset=0;draw();});
+  roleFilter.addEventListener("change",()=>{offset=0;draw();});
+  statusFilter.addEventListener("change",()=>{offset=0;draw();});
   stats.addEventListener("click",e=>{
     const tile=e.target.closest("[data-status]");
     if(!tile) return;
-    statusFilter.value=statusFilter.value===tile.dataset.status?"":tile.dataset.status;
+    offset=0;statusFilter.value=statusFilter.value===tile.dataset.status?"":tile.dataset.status;
     draw();
     [...stats.querySelectorAll("button")].find(button=>button.dataset.status===tile.dataset.status)?.focus();
   });
-  list.addEventListener("submit",async e=>{
+  async function saveAccount(e,dialog){
     e.preventDefault();
     const form=e.target;
     const values=new FormData(form);
@@ -391,11 +434,11 @@ async function administration() {
     save.disabled=true;
     try {
       await api("admin/accounts",{username:account.username,role,status,department:department===""?null:Number(department),password:values.get("password")});
-      data=await api("admin/accounts");draw();
+      data=await api("admin/accounts");dialog.close();draw();
       notice(t("تم حفظ الحساب.","Account saved."));
-    } catch(err) {notice(tr(errors[err.message]||errors.network),true);}
+    } catch(err) {dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}
     finally{save.disabled=false;}
-  });
+  }
 
 }
 function departmentOptions(choices, render, current=null) {
@@ -860,15 +903,38 @@ function workflow(r) {
 }
 function detail() {
   const r=selected;
+  const alertKey="ovr-flag-dismiss:"+state.account+":"+r.id;
+  const hiddenAlert=r.role==="risk" && sessionStorage.getItem(alertKey)===String(r.owner_flag_count);
+  const ownerNotice=r.role==="risk" && r.owner_flag_count?
+    '<div class="owner-flag-actions">'+button((hiddenAlert?t("عرض أوسمة الحساب","View account flags"):t("مراجعة حساب المُبلّغ الموسوم","Review flagged reporter account"))+" ("+r.owner_flag_count+")","inspect-owner","outline")+
+    (hiddenAlert?"":button(t("إخفاء التنبيه","Dismiss alert"),"dismiss-owner","outline"))+'</div>':"";
   const numbers=["risk","admin"].includes(r.role)?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
   document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
     '<p class="print-confidential">'+esc(facilityLabel())+'</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
     r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i,a==="return"?"return-report":"")).join("")+(r.can_flag_owner!==undefined?button(t("وسم البلاغ","Flag report"),"manage-flag","outline"):"")+'</div><div id="action-area"></div>'+
-    (r.flag||r.owner_flag_count?'<aside class="panel private-marker">'+(r.flag?esc(r.flag.kind==="duplicate"?t("مكرر","Duplicate")+" · "+r.flag.original:t("اشتباه إساءة استخدام","Suspected misuse"))+' · '+esc(r.flag.reason):"")+
-      (r.owner_flag_count?'<p>'+t("عدد الأوسمة المرتبطة بحساب المُبلّغ: ","Flags linked to this reporter account: ")+r.owner_flag_count+'</p>':"")+'</aside>':"")+
+    (r.flag||ownerNotice?'<aside class="'+(hiddenAlert&&!r.flag?'quiet-flag':'panel private-marker')+'">'+(r.flag?esc(r.flag.kind==="duplicate"?t("مكرر","Duplicate")+" · "+r.flag.original:t("اشتباه إساءة استخدام","Suspected misuse"))+' · '+esc(r.flag.reason):"")+
+      ownerNotice+'</aside>':"")+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
     '<div class="summaries">'+numbers.map(n=>sectionSummary(n,r.sections[n],r)).join("")+'</div>'+printDocument(r);
+  on("dismiss-owner","click",()=>{sessionStorage.setItem(alertKey,String(r.owner_flag_count));detail();});
+  on("inspect-owner","click",async ()=>{
+    const reference={...tracking};
+    const info=await api("owner-flags",reference);
+    if(selected!==r || current!=="detail")return;
+    const rows=info.flags.map((item,i)=>'<article><strong dir="ltr">'+esc(item.report)+'</strong><p>'+esc(item.kind==="duplicate"?t("مكرر","Duplicate"):t("اشتباه إساءة استخدام","Suspected misuse"))+' · '+esc(item.reason)+'</p>'+button(t("فتح البلاغ","Open report"),"source-"+i,"outline")+button(t("إزالة وسم الحساب","Clear account flag"),"clear-owner-"+i,"outline")+'</article>').join("");
+    const dialog=directoryDialog(t("مراجعة أوسمة الحساب","Review account flags"),(info.flags.length?'<h3>'+esc(tr(info.names))+'</h3><bdi>'+esc(info.username)+'</bdi>':"")+'<div class="flag-sources">'+(rows||t("لا توجد أوسمة حالية.","No active flags."))+'</div>');
+    info.flags.forEach((item,i)=>{
+      on("source-"+i,"click",async()=>{dialog.close();await openReport(item.report);});
+      on("clear-owner-"+i,"click",async e=>{
+        if(!window.confirm(t("إزالة وسم الحساب المرتبط بهذا البلاغ؟ سيبقى وسم البلاغ محفوظًا.","Clear the account flag linked to this report? The report flag will be retained.")))return;
+        const trigger=e.currentTarget;trigger.disabled=true;
+        try{await api("action",{...reference,action:"clear-owner-flag",report:item.report});dialog.close();await openReport(reference.id);}
+        catch(err){dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}
+        finally{trigger.disabled=false;}
+      });
+    });
+  });
   on("reveal-reporter","click",async e=>{
     const toggle=e.currentTarget,box=document.getElementById("private-reporter");
     if(!box.hidden){box.hidden=true;box.replaceChildren();toggle.textContent=t("إظهار بيانات المُبلّغ","Show reporter details");return;}
