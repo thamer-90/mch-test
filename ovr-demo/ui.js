@@ -252,7 +252,7 @@ function myAccount() {
 function registrations(){
   const requests=state.pending_accounts||[];
   const rows=requests.map((a,i)=>{
-    const items=[[t("الاسم","Name"),a.display_name],[t("اسم المستخدم","Username"),a.username],[t("البريد الوظيفي","Work email"),a.email],[t("رقم الجوال","Mobile number"),a.mobile],[t("المسمّى الوظيفي","Job title"),a.job_title],[t("القسم","Department"),tr(field(1,"reporting").choices[a.department])]];
+    const items=[[t("الاسم","Name"),a.display_name],[t("اسم المستخدم","Username"),a.username],[t("البريد الوظيفي","Work email"),a.email],[t("رقم الجوال","Mobile number"),a.mobile],[t("المسمّى الوظيفي","Job title"),a.job_title],[t("الدور المطلوب","Requested role"),registrationRoles()[a.role]],[t("القسم","Department"),a.department==null?"—":tr(field(1,"reporting").choices[a.department])]];
     return '<details class="request-card"><summary><strong>'+esc(a.display_name)+'</strong><bdi>'+esc(a.email||a.username)+'</bdi><span>'+t("تفاصيل الطلب","Request details")+'</span></summary><dl>'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd><bdi>'+esc(value||"—")+'</bdi></dd></div>').join("")+'</dl><div class="controls">'+button(t("اعتماد الحساب","Approve account"),"approve-"+i)+button(t("رفض الطلب","Reject request"),"reject-"+i,"return-report")+'</div></details>';
   }).join("");
   document.getElementById("page").innerHTML=heading(t("طلبات تسجيل الموظفين","Employee registrations"),t("بانتظار المراجعة","Awaiting review")+" · "+requests.length)+(rows||'<p class="panel">'+t("لا توجد طلبات بانتظار الاعتماد.","No requests awaiting approval.")+'</p>');
@@ -467,6 +467,9 @@ function departmentOptions(choices, render, current=null) {
   const indices=current!=null && !selectable.includes(current)?[...selectable,current]:selectable;
   return indices.map(i=>render(choices[i],i)).join("");
 }
+function registrationRoles() {
+  return {reporter:t("موظف","Employee"),manager:t("رئيس قسم","Department head"),risk:t("إدارة المخاطر","Risk Management")};
+}
 function register() {
   const departments=field(1,"reporting").choices;
   document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب","Create an account")+'</h2><form id="register-form">'+
@@ -477,21 +480,28 @@ function register() {
     schema.email_domains.map(domain=>'<option value="'+esc(domain)+'"'+(domain==="moh.gov.sa"?' selected':'')+'>@'+esc(domain)+'</option>').join("")+
     '</select></div></div>'+
     '<p class="muted">'+t("تسجل الدخول بالجزء اللي قبل @ فقط.","Sign in using only the part before @.")+'</p>'+
+    '<label>'+t("الدور المطلوب","Requested role")+'<select id="registration-role" name="role" required><option value="">'+t("اختر الدور","Select role")+'</option>'+
+    Object.entries(registrationRoles()).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join("")+'</select></label>'+
     '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
     departmentOptions(departments,(dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>')+'</select></label>'+
     reporterContactFields()+
     '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>'+
     '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
+  on("registration-role","change",e=>{
+    const department=e.target.form.elements.department;
+    department.disabled=e.target.value==="risk";
+    department.closest("label").hidden=department.disabled;
+  });
   on("register-form","submit",async e=>{
     e.preventDefault();
     const values=new FormData(e.target);
     const submit=e.target.querySelector('button[type="submit"]');
     submit.disabled=true;
     try {
-      const result=await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),department:Number(values.get("department")),password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
+      const result=await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),role:values.get("role"),department:values.has("department")?Number(values.get("department")):null,password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
       current="home";
       await refresh();
-      if(result.pending) notice(t("أُرسل طلب التسجيل. يمكنك الدخول بعد موافقة مسؤول النظام.","Registration submitted. You can sign in after administrator approval."));
+      if(result.pending) notice(t("أُرسل طلب التسجيل. يمكنك الدخول بعد اعتماد طلبك.","Registration submitted. You can sign in after your request is approved."));
     } finally { submit.disabled=false; }
   });
 }
