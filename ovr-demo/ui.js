@@ -843,7 +843,7 @@ function remaining(due) {
   return lang ? days+"d "+hours+"h "+minutes%60+"m" : days+" يوم "+hours+" ساعة "+minutes%60+" دقيقة";
 }
 function deadlineHTML(r) {
-  const names={receipt:t("استلام إدارة المخاطر","Risk Management receipt"),response:t("رد القسم المعني","Department response"),feedback:t("إرسال الرد للمُبلّغ","Feedback to reporter")};
+  const names={receipt:t("استلام إدارة المخاطر","Risk Management receipt"),response:t("رد القسم المعني","Department response"),feedback:t("إتاحة الرد في المنصة","Feedback available in portal")};
   const states={pending:t("قيد الانتظار","Pending"),met:t("ضمن المهلة","On time"),late:t("اكتمل متأخرًا","Completed late"),overdue:t("تجاوز المهلة","Overdue")};
   return Object.entries(r.deadlines).map(([key,d])=>'<div class="sla"><span>'+names[key]+'</span><b>'+states[d.state]+'</b><small>'+dateTime(d.due)+ (d.state==="pending" ? " · "+remaining(d.due) : "")+'</small></div>').join("");
 }
@@ -1025,7 +1025,9 @@ function detail() {
         respond:t("اعتماد خطة منع التكرار وإتاحتها للملاحظات","Confirm prevention plan and share for feedback")
       };
       const label=r.workflow===2 ? labels[action] || tr(actions[action]) : tr(actions[action]);
-      area.innerHTML=formHTML(fields,defaults,label);
+      const reply=r.sections[11]?.reply;
+      const replyPreview=action==="reporter-feedback" ? '<section class="panel"><h2>'+t("رد إدارة المخاطر للمُبلّغ","Risk Management reply to reporter")+'</h2><p dir="auto">'+(reply?esc(reply).replace(/\n/g,"<br>"):t("لم يُسجّل رد نصي في البند ١١.","No written reply was recorded in item 11."))+'</p></section>' : "";
+      area.innerHTML=replyPreview+formHTML(fields,defaults,label);
       let editMatrix=false;
       if(action==="review" && fields.includes(12) && r.sections[12]){
         const matrix=area.querySelector('[data-section="12"]');
