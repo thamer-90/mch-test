@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!requirements.txt
+!*.py
+!index.html
+!ui.js
+!ui.css
+!logo.b64
