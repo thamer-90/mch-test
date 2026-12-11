@@ -639,9 +639,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","public, max-age=0, must-revalidate" if etag else "no-store")
         if etag: self.send_header("ETag",etag)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+        self.send_header("Cross-Origin-Opener-Policy","same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
         if os.environ.get("OVR_PUBLIC") == "1":
-            self.send_header("Strict-Transport-Security", "max-age=31536000")
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
@@ -652,6 +654,7 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path)
         self.query=parse_qs(path.query)
         self.path=path.path
+        if self.path=="/favicon.ico": return self.send(b"",204,"image/x-icon")
         if self.path == "/healthz":
             return self.send({"status":"ok"})
         if self.path in STATIC:

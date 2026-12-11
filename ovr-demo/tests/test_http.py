@@ -15,3 +15,8 @@ def test_cache(portal):
     assert err.value.code==304
     for name in ("ovr.sqlite3","backup.sqlite3"):
         with pytest.raises(urllib.error.HTTPError):urllib.request.urlopen(portal+"/"+name)
+
+def test_headers(portal):
+    with urllib.request.urlopen(portal+"/healthz") as r:
+        assert r.headers["Cross-Origin-Opener-Policy"]=="same-origin" and json.load(r)=={"status":"ok"}
+    with urllib.request.urlopen(portal+"/favicon.ico") as r:assert r.status==204
