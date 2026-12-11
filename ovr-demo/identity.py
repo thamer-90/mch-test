@@ -27,7 +27,7 @@ def fingerprint(value):
 def issue_email(db,account,email):
     code=secrets.token_urlsafe(18)
     db.execute("INSERT OR REPLACE INTO email_checks VALUES (?,?,?)",(account,fingerprint(code),time.time()+1800))
-    db.execute("INSERT OR REPLACE INTO verification_mail VALUES (?,?,?,0,0)",(account,email,code))
+    db.execute("INSERT OR REPLACE INTO verification_mail(account,email,code,attempts,due) VALUES (?,?,?,0,0)",(account,email,code))
 
 
 def verify_email(db,account,code):
