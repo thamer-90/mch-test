@@ -9,3 +9,9 @@ def test_feedback(sent,current,status,monkeypatch):
     if current:monkeypatch.setattr(app,"now",lambda:datetime.fromisoformat(current))
     d=app.deadlines({},t)["feedback"]; assert d==dict(due="2026-12-14T10:00:00+03:00",state=status)
 
+def test_closure():
+    assert app.CURRENT_ACTIONS["close"][2]==(11,)
+    assert app.closure({},{"15":{"satisfied":0}})["closed"]==0
+    assert app.closure({"notes":"reviewed"},{"14":{"satisfied":1}})["notes"]=="reviewed"
+    with pytest.raises(app.Invalid):app.closure({},{"15":{"satisfied":1}})
+

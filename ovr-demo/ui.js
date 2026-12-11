@@ -1056,7 +1056,7 @@ function detail() {
   r.actions.forEach((action,i)=>on("action-"+i,"click",async ()=>{
     activeAction=action;
     const area=document.querySelector("#action-area");
-    if (!actionFields[action] || (r.workflow===2 && action==="close")) {
+    if (!actionFields[action]) {
       const trigger=document.getElementById("action-"+i);
       const dialog=document.createElement("dialog");
       dialog.className="confirm-action-dialog";

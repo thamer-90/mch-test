@@ -50,7 +50,7 @@ CURRENT_ACTIONS = {
     "respond": ("response", "responding", (13,), "feedback"),
     "reporter-feedback": ACTIONS["reporter-feedback"],
     "manager-feedback": ACTIONS["manager-feedback"],
-    "close": ("feedback", "risk", (), "closed"),
+    "close": ("feedback", "risk", (11,), "closed"),
 }
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
@@ -392,6 +392,12 @@ def validate(number, payload, sections, departments=None):
                     raise Invalid("dates")
             result[key] = value.strip()
     return result
+
+
+def closure(section,sections):
+    if any(sections.get(k,{}).get("satisfied")==1 for k in ("14","15")) and not section.get("notes","").strip():
+        raise Invalid("required")
+    return {**section,"closed":0}
 
 
 def score(sections):
@@ -1049,8 +1055,8 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "review" and n == 12 and "12" in s and payload.get("edit_matrix") is not True:
                     continue
                 section = validate(n,payload,s)
-                if action == "close" and (any(s[k]["satisfied"] == 1 for k in ("14","15"))) and not section.get("notes"):
-                    raise Invalid("required")
+                if action=="close":
+                    section=closure(section,s)
                 if n == 11:
                     section["closed"] = 0 if action == "close" else 1
                 s[str(n)] = section
