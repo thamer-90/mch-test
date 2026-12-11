@@ -45,6 +45,14 @@ def matches_tracking_key(stored, provided):
         stored, hashlib.sha256(provided.encode()).hexdigest())
 
 
+def throttled_short(db,identifier,ip,token,timestamp):
+    normalized=canonical(token)
+    if normalized and len(normalized)==19: return False
+    scope=hashlib.sha256((ip+"|"+identifier).encode()).hexdigest()
+    row=db.execute("SELECT retry_after FROM tracking_attempts WHERE report_id=?",(scope,)).fetchone()
+    return bool(row and float(row[0])>timestamp)
+
+
 def check_attempt(db, identifier, ip, token, row, timestamp, verified=None):
     scope = hashlib.sha256((ip+"|"+identifier).encode()).hexdigest()
     entry = db.execute("SELECT failures,retry_after FROM tracking_attempts WHERE report_id=?", (scope,)).fetchone()
@@ -53,7 +61,8 @@ def check_attempt(db, identifier, ip, token, row, timestamp, verified=None):
     strict=not long_key or len(long_key)!=19
     if entry and float(entry[1]) > timestamp and (strict or not verified):
         raise LookupError()
-    if verified if verified is not None else matches_tracking_key(stored, token):
+    valid=matches_tracking_key(stored,token) if verified is None else verified
+    if valid:
         db.execute("DELETE FROM tracking_attempts WHERE report_id=?", (scope,))
         return
     failures = min(12,entry[0]+1) if entry and float(entry[1])+3600 > timestamp else 1

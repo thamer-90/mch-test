@@ -5,7 +5,7 @@ import ledger
 import service
 import logging
 import limits
-from tracking import create_tracking_key, matches_tracking_key, encode, check_attempt
+from tracking import create_tracking_key, matches_tracking_key, encode, check_attempt, throttled_short
 import hashlib
 import json
 import os
@@ -79,6 +79,10 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 
 
 def init():
+    if not re.fullmatch(USERNAME_PATTERN,ADMIN_USERNAME) or len(ADMIN_USERNAME)>64:
+        raise RuntimeError("Invalid administrator username configuration")
+    if limits.difficulty() and len(os.environ.get("OVR_POW_SECRET",""))<32:
+        raise RuntimeError("Configure a strong OVR_POW_SECRET before enabling proof of work")
     legacy=Path(DB).with_name("ovr-demo.sqlite3")
     if not Path(DB).exists() and legacy.exists():
         raise RuntimeError("Migrate the existing OVR database before starting the service")
@@ -173,6 +177,8 @@ def init():
         for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
                 db.execute(f"ALTER TABLE staff_accounts ADD COLUMN {column} TEXT")
+        if db.execute("SELECT 1 FROM staff_accounts WHERE username=?",(ADMIN_USERNAME,)).fetchone():
+            raise RuntimeError("Administrator username conflicts with staff directory")
         if "last_seen" not in {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}:
             db.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
             db.execute("DELETE FROM sessions")
@@ -653,6 +659,19 @@ def mail_worker():
         time.sleep(10)
 
 
+def maintenance():
+    while True:
+        try:
+            with closing(connect()) as db,db:
+                cutoff=time.time()-max(1,int(os.getenv("OVR_IDLE_MINUTES","30")))*60
+                db.execute("DELETE FROM sessions WHERE expires<=? OR last_seen<?",(now().isoformat(),cutoff))
+                db.execute("DELETE FROM auth_limits WHERE until_at<?",(time.time()-900,))
+                db.execute("DELETE FROM rate_limits WHERE expires<=?",(time.time(),))
+        except sqlite3.Error:
+            logging.exception("Scheduled database maintenance failed")
+        time.sleep(60)
+
+
 class LoginThrottled(limits.Throttled):
     pass
 
@@ -747,6 +766,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.tracking_snapshot=None
                 self.tracking_valid=False
                 if path in ("/api/report","/api/action") and isinstance(payload.get("token"),str) and isinstance(payload.get("id"),str):
+                    if throttled_short(db,payload["id"],ip,payload["token"],time.time()): raise LookupError()
                     item=db.execute("SELECT token FROM reports WHERE id=?",(payload["id"],)).fetchone()
                     self.tracking_snapshot=item[0] if item else None
                     self.tracking_valid=matches_tracking_key(self.tracking_snapshot,payload["token"])
@@ -1147,7 +1167,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     init()
+    threading.Thread(target=maintenance,daemon=True).start()
     if mail_enabled():
         threading.Thread(target=mail_worker,daemon=True).start()
     port = int(os.environ.get("PORT", os.environ.get("OVR_PORT", "8765")))
