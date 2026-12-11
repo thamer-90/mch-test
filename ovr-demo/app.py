@@ -643,7 +643,13 @@ def process_mail():
     if address:
         deliver_mail(address)
     with closing(connect()) as db, db:
-        if address and job["stage"]=="feedback" and job["account"]==row["owner"]:
+        if address and job["stage"]=="feedback":
+            recipient_role,_,unit,_=account_control(db,job["account"],None)
+            reporting=json.loads(row["sections"])["1"]["reporting"]
+            delivered=job["account"]==row["owner"] or (recipient_role=="manager" and unit==reporting)
+        else:
+            delivered=False
+        if delivered:
             db.execute("UPDATE reports SET timeline=json_set(timeline,'$.feedback_sent',?) WHERE id=? AND json_extract(timeline,'$.feedback_sent') IS NULL",(now().isoformat(),job["report"]))
         db.execute("DELETE FROM mail_queue WHERE rowid=? AND attempts=?",(job["rowid"],job["attempts"]+1))
     return True
@@ -693,6 +699,26 @@ def require_admin_password(db,scope,password,stored):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def handle_one_request(self):
+        # Bound total header time even when bytes arrive before each socket timeout.
+        timer=threading.Timer(12,self.expire_headers)
+        timer.daemon=True
+        self.header_timer=timer
+        timer.start()
+        try:
+            super().handle_one_request()
+        finally:
+            timer.cancel()
+
+    def expire_headers(self):
+        import socket
+        try: self.connection.shutdown(socket.SHUT_RD)
+        except OSError: return
+
+    def parse_request(self):
+        try: return super().parse_request()
+        finally: self.header_timer.cancel()
+
     def log_message(self, *args):
         return
 
@@ -817,6 +843,7 @@ class Handler(BaseHTTPRequestHandler):
                                        (username,account,name.strip(),department if department is not None else -1,username+"@"+domain,stored,mobile,title))
                             db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,role,"pending",department,None))
                             identity.issue_email(db,account,username+"@"+domain)
+                            ledger.append(db,account,role,"registration.requested")
                             db.commit()
                             return self.send({"pending":True})
 
@@ -831,6 +858,7 @@ class Handler(BaseHTTPRequestHandler):
                         if check:
                             if payload.get("email_code"):
                                 if not identity.verify_email(db,account,str(payload["email_code"])): raise Invalid("verification_invalid")
+                                ledger.append(db,account,role,"email.verified")
                                 db.commit()
                             else:
                                 if check[0]<time.time(): identity.issue_email(db,account,saved["email"])
@@ -852,6 +880,7 @@ class Handler(BaseHTTPRequestHandler):
                             factor_result=identity.factor(db,account,role,str(payload.get("otp","")),payload.get("enroll") is True)
                         except (ValueError,TypeError):
                             raise Invalid("verification_invalid")
+                        if factor_result.get("recovery_codes"): ledger.append(db,account,role,"mfa.enrolled")
                         if factor_result.get("factor_required"):
                             db.commit()
                             return self.send(factor_result)
@@ -867,7 +896,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.handle_api(db, payload, account)
                 if self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags","/api/export-event","/api/profile/password") or self.path.startswith(("/api/admin/","/api/department/")):
                     target=payload.get("id") if self.path=="/api/admin/departments" or self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags") else payload.get("username")
-                    ledger.append(db,account,account_control(db,account,None)[0],self.path+(("/"+str(payload.get("action") or payload.get("operation") or self.command)) if self.path.startswith("/api/admin/") or self.path=="/api/action" else ""),str(target) if target is not None else "")
+                    ledger.append(db,account,getattr(self,"audit_role",account_control(db,account,None)[0]),self.path+(("/"+str(payload.get("action") or payload.get("operation") or self.command)) if self.path.startswith("/api/admin/") or self.path=="/api/action" else ""),str(target) if target is not None else "")
                 db.commit()
                 self.send(result)
         except limits.Throttled:
@@ -1074,6 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
         role = access(row,s,account,None,account_role,department,verified=bool(token))
         if not role:
             raise LookupError()
+        self.audit_role=role
         if self.path == "/api/owner-flags":
             if role != "risk" or not row["owner"]:
                 raise PermissionError()
@@ -1092,7 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise PermissionError()
             return s["5"]
         if self.path == "/api/report":
-            if role=="owner" and row["stage"] in ("feedback","closed") and "feedback_sent" not in timeline:
+            if (role=="owner" or (role=="manager" and department==s["1"]["reporting"])) and row["stage"] in ("feedback","closed") and "feedback_sent" not in timeline:
                 timeline["feedback_sent"]=timeline.get("reporter-feedback",at)
                 db.execute("UPDATE reports SET timeline=? WHERE id=?",(json.dumps(timeline),identifier))
             result = view(row,s,role,timeline)
