@@ -20,79 +20,13 @@ from schema import MCH_DIRECTORY, DEPTS, APPROVED_DEPARTMENTS, DEPARTMENT_CODES,
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("OVR_DB", ROOT / "ovr-demo.sqlite3"))
 LOCAL = timezone(timedelta(hours=3))
-ROLES = {"risk": None}
-USERNAMES = {"risk": "risk"}
-ACCOUNT_NAMES = {"risk": ["فهد", "Fahad"]}
-DEPARTMENT_NAMES = {
-    "per": (('سارة', 'Sarah'), ('أحمد', 'Ahmed')),
-    "oer": (('أمل', 'Amal'), ('خالد', 'Khalid')),
-    "ldr": (('هدى', 'Huda'), ('عبدالله', 'Abdullah')),
-    "nicu": (('مريم', 'Maryam'), ('فيصل', 'Faisal')),
-    "picu": (('لينا', 'Lina'), ('سلطان', 'Sultan')),
-    "ward": (('عبير', 'Abeer'), ('سعد', 'Saad')),
-    "opd": (('رنا', 'Rana'), ('ناصر', 'Nasser')),
-    "or": (('دانة', 'Dana'), ('عمر', 'Omar')),
-    "phm": (('نوره', 'Noura'), ('محمد', 'Mohammed')),
-    "lab": (('جواهر', 'Jawaher'), ('إبراهيم', 'Ibrahim')),
-    "rad": (('هيا', 'Haya'), ('عبدالعزيز', 'Abdulaziz')),
-    "ipc": (('منيرة', 'Munirah'), ('يوسف', 'Yousef')),
-    "it": (('عهود', 'Ohoud'), ('صالح', 'Saleh')),
-    "fm": (('وفاء', 'Wafa'), ('طارق', 'Tariq')),
-    "sec": (('أروى', 'Arwa'), ('عبدالمجيد', 'Abdulmajeed')),
-    "ped": (('مها', 'Maha'), ('ماجد', 'Majed')),
-    "obg": (('دلال', 'Dalal'), ('أنس', 'Anas')),
-    "mat": (('نجلاء', 'Najla'), ('زياد', 'Ziyad')),
-    "pwd": (('حصة', 'Hessa'), ('عبدالرحمن', 'Abdulrahman')),
-    "nur": (('أماني', 'Amani'), ('راشد', 'Rashid')),
-    "nb": (('خلود', 'Kholoud'), ('مشعل', 'Mishal')),
-    "anes": (('أثير', 'Atheer'), ('تركي', 'Turki')),
-    "ps": (('لجين', 'Lujain'), ('بدر', 'Badr')),
-    "blood": (('لمياء', 'Lamia'), ('منصور', 'Mansour')),
-    "rt": (('العنود', 'Alanoud'), ('عادل', 'Adel')),
-    "rehab": (('موضي', 'Modhi'), ('وليد', 'Waleed')),
-    "nut": (('شوق', 'Shouq'), ('سلمان', 'Salman')),
-    "sw": (('تهاني', 'Tahani'), ('نايف', 'Nayef')),
-    "cssd": (('البندري', 'Albandari'), ('ياسر', 'Yasser')),
-    "bio": (('أفنان', 'Afnan'), ('سامي', 'Sami')),
-    "his": (('بشاير', 'Bashayer'), ('هشام', 'Hisham')),
-    "mr": (('أريج', 'Areej'), ('حمود', 'Hamoud')),
-    "adm": (('لطيفة', 'Latifah'), ('عمار', 'Ammar')),
-    "exp": (('مزنة', 'Muznah'), ('حمد', 'Hamad')),
-    "qual": (('بدور', 'Bodour'), ('مساعد', 'Musaed')),
-    "occ": (('سمر', 'Samar'), ('حاتم', 'Hatem')),
-    "sup": (('أسماء', 'Asma'), ('معاذ', 'Muadh')),
-    "food": (('إيمان', 'Iman'), ('باسل', 'Basel')),
-    "hk": (('هند', 'Hind'), ('راكان', 'Rakan')),
-    "lau": (('نوف', 'Nouf'), ('مرزوق', 'Marzouq')),
-    "safe": (('سمية', 'Sumayyah'), ('هاني', 'Hani')),
-    "hr": (('رقية', 'Ruqayyah'), ('إسماعيل', 'Ismail')),
-    "fin": (('حنان', 'Hanan'), ('عقيل', 'Aqeel')),
-    "admin": (('نجود', 'Najoud'), ('بندر', 'Bandar')),
-    "edu": (('بيان', 'Bayan'), ('رياض', 'Riyadh')),
-    "trans": (('تسنيم', 'Tasneem'), ('عاصم', 'Asim')),
-    "bed": (('مزون', 'Mazoun'), ('سليمان', 'Sulaiman')),
-    "lact": (('غادة', 'Ghadah'), ('غازي', 'Ghazi')),
-}
-for index, code in enumerate(DEPARTMENT_CODES):
-    if code not in DEPARTMENT_NAMES:
-        continue
-    employee = "reporter" if index == 0 else f"reporter-{index}"
-    head = {0: "manager", 3: "manager-nicu"}.get(index, f"manager-{index}")
-    ROLES.update({employee: index, head: index})
-    USERNAMES.update({f"{code}-emp": employee, f"{code}-head": head})
-    ACCOUNT_NAMES[employee], ACCOUNT_NAMES[head] = DEPARTMENT_NAMES[code]
-# Retain the additional reporter for reports created in earlier versions.
-ROLES["reporter-alt"] = 0
-USERNAMES["per-emp2"] = "reporter-alt"
-ACCOUNT_NAMES["reporter-alt"] = ["ريم", "Reem"]
-
 ADMIN_ACCOUNT = "admin-root"
 ADMIN_USERNAME = "ovr-admin"
 ADMIN_ROLES = ("reporter", "manager", "risk", "admin")
 ACCOUNT_STATES = ("pending", "active", "disabled")
-ROLES[ADMIN_ACCOUNT] = None
-USERNAMES[ADMIN_USERNAME] = ADMIN_ACCOUNT
-ACCOUNT_NAMES[ADMIN_ACCOUNT] = ("مسؤول النظام", "System Administrator")
+ROLES = {ADMIN_ACCOUNT: None}
+USERNAMES = {ADMIN_USERNAME: ADMIN_ACCOUNT}
+ACCOUNT_NAMES = {ADMIN_ACCOUNT: ("مسؤول النظام", "System Administrator")}
 
 ACTIONS = {
     "assess": ("assessment", "manager", (7, 8, 9, 12), "review"),
@@ -138,6 +72,9 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 def init():
     with closing(connect()) as db, db:
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS auth_limits (
+                scope TEXT PRIMARY KEY, failures INTEGER NOT NULL, until_at REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS mail_queue (
                 report TEXT, stage TEXT, account TEXT, attempts INTEGER DEFAULT 0,
                 due REAL NOT NULL, PRIMARY KEY(report,stage,account)
@@ -206,10 +143,33 @@ def init():
                 else:
                     db.execute("UPDATE departments SET ar=?,en=?,active=1,position=? WHERE id=?",(ar,en,position,match["id"]))
             db.execute("INSERT INTO directory_migrations VALUES (?)",(version,))
+        if not db.execute("SELECT 1 FROM directory_migrations WHERE version='admin-only-1'").fetchone():
+            db.execute("DELETE FROM sessions")
+            db.execute("DELETE FROM mail_queue")
+            db.execute("UPDATE account_controls SET status='disabled' WHERE account<>?",(ADMIN_ACCOUNT,))
+            db.execute("INSERT INTO directory_migrations VALUES ('admin-only-1')")
+        cleaned = (os.environ.get("RAILWAY_SERVICE_ID") == "38ec0092-785b-4743-872f-b4aa8e570f32"
+                   and os.environ.get("RAILWAY_ENVIRONMENT_ID") == "4feda5b8-6ae5-4fbf-bcde-036f6a64425e"
+                   and not db.execute("SELECT 1 FROM directory_migrations WHERE version='clear-trial-data-1'").fetchone())
+        if cleaned:
+            credential = account_control(db,ADMIN_ACCOUNT,None)[3] or os.environ.get("OVR_ADMIN_HASH","")
+            if not re.fullmatch(r"(?:[0-9a-fA-F]{2}){8,64}:[0-9a-fA-F]{64}",credential or ""):
+                raise RuntimeError("Configure a valid administrator password hash before initializing.")
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("DELETE FROM mail_queue")
+            db.execute("DELETE FROM tracking_attempts")
+            db.execute("DELETE FROM report_flags")
+            db.execute("DELETE FROM reports")
+            db.execute("DELETE FROM demo_accounts")
+            db.execute("DELETE FROM account_controls WHERE account<>?",(ADMIN_ACCOUNT,))
+            db.execute("DELETE FROM sessions")
+            db.execute("INSERT INTO directory_migrations VALUES ('clear-trial-data-1')")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(demo_accounts)")}
         for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
                 db.execute(f"ALTER TABLE demo_accounts ADD COLUMN {column} TEXT")
+    if cleaned:
+        print("Administrator-only initialization committed; trial reports and staff accounts cleared.", flush=True)
 
 
 def reporter_contact(payload):
@@ -272,9 +232,7 @@ def manage_departments(db,payload):
 
 def manage_accounts(db, method, payload, actor, at):
     if method == "GET":
-        accounts = [(user,key,ACCOUNT_NAMES[key],None,ROLES[key],False) for user,key in USERNAMES.items()]
-        accounts.extend((row["username"],row["account"],[row["display_name"]]*2,row["email"],row["department"],bool(row["password_hash"]))
-                        for row in db.execute("SELECT * FROM demo_accounts"))
+        accounts = [(ADMIN_USERNAME,ADMIN_ACCOUNT,ACCOUNT_NAMES[ADMIN_ACCOUNT],None,None,True)]
         entries = []
         for user,key,names,email,department,private_password in accounts:
             role,status,department,override = account_control(db,key,department)
@@ -596,6 +554,24 @@ def mail_worker():
         time.sleep(10)
 
 
+class LoginThrottled(Exception):
+    pass
+
+
+def require_admin_password(db,scope,password,stored):
+    current = time.time()
+    limit = db.execute("SELECT failures,until_at FROM auth_limits WHERE scope=?", (scope,)).fetchone()
+    active = limit and limit["until_at"] > current
+    if active and limit["failures"] >= 8:
+        raise LoginThrottled()
+    if not isinstance(password,str) or len(password)>128 or not verify_password(password,stored):
+        db.execute("INSERT OR REPLACE INTO auth_limits VALUES (?,?,?)",
+                   (scope,limit["failures"]+1 if active else 1,limit["until_at"] if active else current+300))
+        db.commit()
+        raise Invalid("credentials")
+    db.execute("DELETE FROM auth_limits WHERE scope=?",(scope,))
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         return
@@ -609,7 +585,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        if os.environ.get("OVR_PUBLIC") == "1":
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -619,14 +597,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             file, content = STATIC[self.path]
             return self.send((ROOT / file).read_bytes(), content=content)
-        if self.path == "/api/schema":
-            with closing(connect()) as db:
-                rows = db.execute("SELECT * FROM departments ORDER BY id").fetchall()
-            choices = [[row["ar"],row["en"]] for row in rows]
-            fields = [dict(f,choices=choices) if f["key"] in ("reporting","responding","involved") else f for f in SECTIONS[1]["fields"]]
-            sections = {**SECTIONS,1:dict(SECTIONS[1],fields=fields)}
-            active = [row["id"] for row in sorted(rows,key=lambda row:row["position"]) if row["active"]]
-            return self.send(dict(sections=sections,email_domains=EMAIL_DOMAINS,departments=active))
         self.dispatch({})
 
     def do_POST(self):
@@ -651,9 +621,19 @@ class Handler(BaseHTTPRequestHandler):
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
                 session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>?", (digest(session_id[1]),now().isoformat())).fetchone() if session_id else None
                 account = session["account"] if session else None
+                if account != ADMIN_ACCOUNT:
+                    account = None
                 if account and account_control(db,account,None)[1] != "active":
                     account = None
-                if self.command == "POST" and self.path in ("/api/login","/api/logout","/api/register"):
+                if self.path == "/api/register":
+                    raise PermissionError()
+                if not account and self.path not in ("/api/login","/api/logout"):
+                    if self.command=="GET" and self.path=="/api/schema":
+                        return self.send(dict(ready=True))
+                    if self.command=="GET" and self.path=="/api/state":
+                        return self.send(dict(account=None,profile=None,reports=[],stats=None,pending_accounts=[]))
+                    raise PermissionError()
+                if self.command == "POST" and self.path in ("/api/login","/api/logout"):
                     account = None
                     if self.path != "/api/logout":
                         username, password = payload.get("username"), payload.get("password")
@@ -662,43 +642,13 @@ class Handler(BaseHTTPRequestHandler):
                         if not isinstance(password, str) or len(password) > 128:
                             raise Invalid("credentials")
                         username = username.lower()
-                        saved = db.execute("SELECT account,password_hash FROM demo_accounts WHERE username=?", (username,)).fetchone()
-                        account = USERNAMES.get(username) or (saved["account"] if saved else None)
-                        if self.path == "/api/register":
-                            if account:
-                                raise Invalid("username_taken")
-                            domain = payload.get("domain")
-                            if domain not in EMAIL_DOMAINS:
-                                raise Invalid("email_domain")
-                            if len(password) < 8 or password == "12345678":
-                                raise Invalid("password_policy")
-                            name, department = payload.get("name"), payload.get("department")
-                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or department not in active_departments(db):
-                                raise Invalid("invalid")
-                            account = "reporter-demo_" + secrets.token_hex(12)
-                            stored = stored_password(password)
-                            mobile, title = reporter_contact(payload)
-                            db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
-                                       (username,account,name.strip(),department,username+"@"+domain,stored,mobile,title))
-                            db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,"reporter","pending",department,None))
-                            db.commit()
-                            return self.send({"pending":True})
-                        elif not account:
+                        if username != ADMIN_USERNAME or self.path != "/api/login":
                             raise Invalid("credentials")
-                        else:
-                            _,status,_,override = account_control(db,account,None)
-                            password_record = override or (saved["password_hash"] if saved else None)
-                            if account == ADMIN_ACCOUNT:
-                                password_record = override or os.environ.get("OVR_ADMIN_HASH")
-                                if not verify_password(password,password_record):
-                                    raise Invalid("credentials")
-                            elif password_record:
-                                if not verify_password(password,password_record):
-                                    raise Invalid("credentials")
-                            elif password != "12345678":
-                                raise Invalid("credentials")
-                            if status != "active":
-                                raise Invalid("account_pending" if status == "pending" else "account_disabled")
+                        account = ADMIN_ACCOUNT
+                        _,status,_,override = account_control(db,account,None)
+                        require_admin_password(db,"login",password,override or os.environ.get("OVR_ADMIN_HASH"))
+                        if status != "active":
+                            raise PermissionError()
                     if session:
                         db.execute("DELETE FROM sessions WHERE id=?", (digest(session_id[1]),))
                     value = secrets.token_hex(32) if account else ""
@@ -710,6 +660,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.handle_api(db, payload, account)
                 db.commit()
                 self.send(result)
+        except LoginThrottled:
+            self.send({"error":"too_many_requests"},429)
         except Invalid as exc:
             self.send({"error":str(exc)}, 400)
         except (ValueError, TypeError):
@@ -720,7 +672,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error":"missing"}, 404)
 
     def handle_api(self, db, payload, account):
-        registered = db.execute("SELECT * FROM demo_accounts WHERE account=?", (account,)).fetchone() if account and account not in ROLES else None
+        if account != ADMIN_ACCOUNT:
+            raise PermissionError()
+        if self.path == "/api/schema":
+            rows = db.execute("SELECT * FROM departments ORDER BY id").fetchall()
+            choices = [[row["ar"],row["en"]] for row in rows]
+            fields = [dict(f,choices=choices) if f["key"] in ("reporting","responding","involved") else f for f in SECTIONS[1]["fields"]]
+            sections = {**SECTIONS,1:dict(SECTIONS[1],fields=fields)}
+            active = [row["id"] for row in sorted(rows,key=lambda row:row["position"]) if row["active"]]
+            return dict(sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
+        registered = None
         department = registered["department"] if registered else ROLES.get(account)
         account_role,_,department,account_password=account_control(db,account,department)
         needs_setup = account == ADMIN_ACCOUNT and account_password is None
@@ -732,8 +693,7 @@ class Handler(BaseHTTPRequestHandler):
             current, new = payload.get("current"), payload.get("password")
             _,_,_,override = account_control(db,account,department)
             stored = override or (os.environ.get("OVR_ADMIN_HASH") if account == ADMIN_ACCOUNT else registered["password_hash"] if registered else None)
-            if not isinstance(current, str) or len(current) > 128 or not verify_password(current,stored):
-                raise Invalid("credentials")
+            require_admin_password(db,"password-change",current,stored)
             if not isinstance(new, str) or not 12 <= len(new) <= 128 or new == current:
                 raise Invalid("admin_password_policy")
             db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
@@ -742,6 +702,8 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                        (account,ADMIN_USERNAME if account == ADMIN_ACCOUNT else registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account),"admin","active",None,1,now().isoformat()))
             return dict(success=True)
+        if self.path in ("/api/department/approve","/api/department/reject","/api/create","/api/profile","/api/profile/password") or (self.path=="/api/admin/accounts" and self.command!="GET"):
+            raise PermissionError()
         if self.path in ("/api/department/approve", "/api/department/reject") and self.command == "POST":
             if account_role not in ("admin", "manager") or (account_role == "manager" and department is None):
                 raise PermissionError()
@@ -805,7 +767,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise PermissionError()
             current, new = payload.get("current"), payload.get("password")
             stored = account_password or registered["password_hash"]
-            if not isinstance(current,str) or len(current)>128 or not (verify_password(current,stored) if stored else current=="12345678"):
+            if not isinstance(current,str) or len(current)>128 or not verify_password(current,stored):
                 raise Invalid("credentials")
             if not isinstance(new,str) or not 8 <= len(new) <= 128 or new in (current,"12345678"):
                 raise Invalid("password_policy")
@@ -948,15 +910,11 @@ class Handler(BaseHTTPRequestHandler):
         timeline[action] = at
         db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
         db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))
-        if stage != row["stage"] and stage in ("assessment","response","feedback","returned"):
-            enqueue_mail(db,identifier,s,timeline)
         return dict(ok=True)
 
 
 if __name__ == "__main__":
     init()
-    if mail_enabled():
-        threading.Thread(target=mail_worker,daemon=True).start()
     port = int(os.environ.get("PORT", os.environ.get("OVR_PORT", "8765")))
     print(f"OVR demo: http://127.0.0.1:{port}", flush=True)
     ThreadingHTTPServer((os.environ.get("OVR_HOST","127.0.0.1"),port),Handler).serve_forever()
