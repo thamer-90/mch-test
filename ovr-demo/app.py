@@ -172,13 +172,18 @@ def init():
         print("Administrator-only initialization committed; trial reports and staff accounts cleared.", flush=True)
 
 
+def validate_mobile(value):
+    if not re.fullmatch(r"05[0-9]{8}", value) or len(set(value[2:])) == 1:
+        raise Invalid("invalid_mobile")
+
+
 def reporter_contact(payload):
     mobile, title = payload.get("mobile", ""), payload.get("title", "")
     if not isinstance(mobile, str) or not isinstance(title, str) or len(title.strip()) > 120:
         raise Invalid("invalid")
     mobile = mobile.strip()
-    if mobile and not re.fullmatch(r"[0-9]{1,32}", mobile):
-        raise Invalid("digits")
+    if mobile:
+        validate_mobile(mobile)
     return mobile, title.strip()
 
 
@@ -283,10 +288,8 @@ def manage_accounts(db, method, payload, actor, at):
         raise Invalid("invalid")
     original_department = registered["department"] if registered else ROLES[target]
     _, _, current_department, override = account_control(db, target, original_department)
-    if role in ("reporter","manager") and (type(department) is not int or (department not in active_departments(db) and department != current_department)):
+    if (department is not None or role != "risk") and (type(department) is not int or (department not in active_departments(db) and department != current_department)):
         raise Invalid("invalid")
-    if role in ("admin","risk"):
-        department = None
     password = payload.get("password", "")
     if not isinstance(password, str) or (password and (not 12 <= len(password) <= 128 or password == "12345678")):
         raise Invalid("admin_password_policy")
@@ -349,6 +352,8 @@ def validate(number, payload, sections, departments=None):
                 raise Invalid("invalid")
             if kind == "email" and not re.fullmatch(r"[^ @\s]+@[^ @\s]+\.[^ @\s]+", value):
                 raise Invalid("invalid")
+            if number == 5 and key == "mobile":
+                validate_mobile(value)
             if kind == "digits" and not re.fullmatch(r"[0-9]{1,32}", value):
                 raise Invalid("digits")
             if kind in ("date", "datetime-local"):
