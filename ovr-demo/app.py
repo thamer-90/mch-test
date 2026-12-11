@@ -628,11 +628,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == "/api/register":
                     raise PermissionError()
                 if not account and self.path not in ("/api/login","/api/logout"):
-                    if self.command=="GET" and self.path=="/api/schema":
-                        return self.send(dict(ready=True))
                     if self.command=="GET" and self.path=="/api/state":
                         return self.send(dict(account=None,profile=None,reports=[],stats=None,pending_accounts=[]))
-                    raise PermissionError()
                 if self.command == "POST" and self.path in ("/api/login","/api/logout"):
                     account = None
                     if self.path != "/api/logout":
@@ -673,7 +670,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_api(self, db, payload, account):
         if account != ADMIN_ACCOUNT:
-            raise PermissionError()
+            if self.command=="GET" and self.path=="/api/schema":
+                pass
+            elif self.command=="POST" and self.path=="/api/create":
+                if not isinstance(payload.get("5"),dict) or payload["5"].get("anonymous") is not True:
+                    raise PermissionError()
+            elif self.command=="POST" and self.path in ("/api/report","/api/action"):
+                if not isinstance(payload.get("token"),str) or not payload["token"].strip():
+                    raise PermissionError()
+                if self.path=="/api/action" and payload.get("action")!="reporter-feedback":
+                    raise PermissionError()
+            else:
+                raise PermissionError()
         if self.path == "/api/schema":
             rows = db.execute("SELECT * FROM departments ORDER BY id").fetchall()
             choices = [[row["ar"],row["en"]] for row in rows]
@@ -702,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                        (account,ADMIN_USERNAME if account == ADMIN_ACCOUNT else registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account),"admin","active",None,1,now().isoformat()))
             return dict(success=True)
-        if self.path in ("/api/department/approve","/api/department/reject","/api/create","/api/profile","/api/profile/password") or (self.path=="/api/admin/accounts" and self.command!="GET"):
+        if self.path in ("/api/department/approve","/api/department/reject","/api/profile","/api/profile/password") or (self.path=="/api/admin/accounts" and self.command!="GET"):
             raise PermissionError()
         if self.path in ("/api/department/approve", "/api/department/reject") and self.command == "POST":
             if account_role not in ("admin", "manager") or (account_role == "manager" and department is None):
@@ -847,6 +855,8 @@ class Handler(BaseHTTPRequestHandler):
             return s["5"]
         if self.path == "/api/report":
             result = view(row,s,role,timeline)
+            if account is None:
+                result["sections"] = {n:unit for n,unit in result["sections"].items() if n in ("11","13","14","16")}
             if role in ("risk","admin"):
                 flag = db.execute("SELECT kind,reason,original,flagged_owner IS NOT NULL AS mark_owner FROM report_flags WHERE report=?", (identifier,)).fetchone()
                 result["flag"] = dict(flag) if flag else None
