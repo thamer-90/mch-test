@@ -331,8 +331,8 @@ def manage_accounts(db, method, payload, actor, at, change=None):
         if db.execute("SELECT 1 FROM reports WHERE owner=? LIMIT 1",(target,)).fetchone() or db.execute("SELECT 1 FROM audit WHERE actor=? LIMIT 1",(target,)).fetchone():
             raise Invalid("account_has_history")
         role,_,dept,_=account_control(db,target,registered["department"])
-        for table in ("email_checks","verification_mail","factors"):
-            db.execute("DELETE FROM "+table+" WHERE account=?",(target,))
+        for statement in ("DELETE FROM email_checks WHERE account=?","DELETE FROM verification_mail WHERE account=?","DELETE FROM factors WHERE account=?"):
+            db.execute(statement,(target,))
         db.execute("DELETE FROM sessions WHERE account=?",(target,))
         db.execute("DELETE FROM mail_queue WHERE account=?",(target,))
         db.execute("DELETE FROM account_controls WHERE account=?",(target,))
@@ -611,8 +611,9 @@ def deliver_mail(address,code=None):
 def process_mail():
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        for table in ("mail_queue","verification_mail"):
-            exhausted=db.execute("UPDATE "+table+" SET failed=1 WHERE failed=0 AND attempts>=8 AND due<=? RETURNING account",(time.time(),)).fetchall()
+        for statement in ("UPDATE mail_queue SET failed=1 WHERE failed=0 AND attempts>=8 AND due<=? RETURNING account",
+                          "UPDATE verification_mail SET failed=1 WHERE failed=0 AND attempts>=8 AND due<=? RETURNING account"):
+            exhausted=db.execute(statement,(time.time(),)).fetchall()
             for item in exhausted: ledger.append(db,"worker","service","mail.failed",item[0])
         verify_job=db.execute("SELECT * FROM verification_mail WHERE due<=? AND failed=0 AND attempts<8 LIMIT 1",(time.time(),)).fetchone()
         if verify_job:
@@ -842,8 +843,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"account":account,**factor_result}, cookie=f"ovr3={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={28800 if account else 0}{secure}")
                 result = self.handle_api(db, payload, account)
                 if self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags","/api/export-event","/api/profile/password") or self.path.startswith(("/api/admin/","/api/department/")):
-                    target=payload.get("id") if self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags") else payload.get("username")
-                    ledger.append(db,account,account_control(db,account,None)[0],self.path+(("/"+str(payload.get("action"))) if self.path=="/api/action" else ""),target)
+                    target=payload.get("id") if self.path=="/api/admin/departments" or self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags") else payload.get("username")
+                    ledger.append(db,account,account_control(db,account,None)[0],self.path+(("/"+str(payload.get("action") or payload.get("operation") or self.command)) if self.path.startswith("/api/admin/") or self.path=="/api/action" else ""),str(target) if target is not None else "")
                 db.commit()
                 self.send(result)
         except limits.Throttled:
@@ -894,6 +895,13 @@ class Handler(BaseHTTPRequestHandler):
         registered = db.execute("SELECT * FROM staff_accounts WHERE account=?", (account,)).fetchone() if account and account!=ADMIN_ACCOUNT else None
         department = registered["department"] if registered else ROLES.get(account)
         account_role,_,department,account_password=account_control(db,account,department)
+        if self.path=="/api/security/audit" and self.command=="GET":
+            if account not in os.getenv("OVR_AUDIT_READERS","").split(",") or not db.execute("SELECT 1 FROM factors WHERE account=? AND enabled=1",(account,)).fetchone():
+                raise PermissionError()
+            after=int(self.query.get("after",["0"])[0])
+            events=[dict(r) for r in db.execute("SELECT * FROM security_events WHERE id>? ORDER BY id LIMIT 200",(after,))]
+            if after==0: ledger.append(db,account,account_role,"audit.export")
+            return dict(events=events)
         if account_role=="admin" and self.path in ("/api/report","/api/action","/api/create","/api/reporter-details","/api/owner-flags"):
             raise PermissionError()
         needs_setup = account == ADMIN_ACCOUNT and account_password is None

@@ -26,7 +26,6 @@ header{background:white;border-block-end:1px solid var(--line)}
 #language{flex:none}
 main{min-height:70vh}
 footer{font-size:.78rem;color:var(--muted);padding-block:2rem}
-.demobar{font-size:.82rem;color:var(--muted);padding-block:.85rem}
 .workspace{display:grid;grid-template-columns:200px minmax(0,1fr);gap:clamp(.85rem,2vw,1.6rem)}
 .workspace-body{min-width:0}
 .workspace-nav{position:sticky;top:1rem;align-self:start;display:grid;gap:1rem;background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:.65rem}
@@ -145,7 +144,7 @@ textarea{min-height:100px;resize:vertical}
 @media print{
   @page{margin:12mm}
   body,:root{background:white}
-  .demobar,.workspace-nav,nav,.controls,#language,#notice,#action-area,.sla-strip,footer,.workflow{display:none!important}
+  .workspace-nav,nav,.controls,#language,#notice,#action-area,.sla-strip,footer,.workflow{display:none!important}
   .workspace{display:block}
   main,.header-inner{padding:0}
   .page-title{background:white;color:#142a3e;border:0;padding:0}
