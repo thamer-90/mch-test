@@ -23,6 +23,7 @@ const actions = {
   "manager-feedback":["إرسال مراجعة المدير","Submit manager feedback"],close:["إغلاق البلاغ","Close report"]
 };
 const errors = {
+  too_many_requests:["محاولات كثيرة. حاول بعد خمس دقائق.","Too many attempts. Try again in five minutes."],
   account_pending:["حسابك بانتظار موافقة مسؤول النظام.","Your account is awaiting administrator approval."],
   account_disabled:["الحساب معطّل. تواصل مع مسؤول النظام.","This account is disabled. Contact the administrator."],
   admin_password_policy:["استخدم كلمة مرور خاصة من ١٢ خانة على الأقل للحساب الذي تديره أو عند تغييرها.","Use a dedicated password of at least 12 characters when setting or changing a password."],
@@ -178,12 +179,12 @@ function login() {
     '<section class="access-intro"><div class="access-art" aria-hidden="true"><i></i><i></i><i></i></div><div class="access-copy"><h1>'+
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
     t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
-    '</p><div class="guest-actions">'+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</div></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
+    '</p></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
     '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+
-    button(t("إنشاء حساب","Create account"),"register","outline register-link")+'</section></div>';
+    '</section></div>';
   on("guest-report","click",()=>{current="new";render();});
   on("guest-track","click",()=>{current="track";render();});
   on("register","click",()=>{current="register";render();});
@@ -476,7 +477,7 @@ function register() {
     } finally { submit.disabled=false; }
   });
 }
-async function refresh() { state = await api("state"); schema = await api("schema"); render(); }
+async function refresh() { state = await api("state"); schema = state.account ? await api("schema") : null; render(); }
 function scoreInfo(score) {
   if (!score) return ["", ""];
   if (score <= 3) return ["low",t("منخفض","Low")];
@@ -544,7 +545,7 @@ function overview() {
   const depts = field(1,"reporting").choices, categories = field(10,"category").choices;
   const chart = (title, counts, labels) => {
     const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,5);
-    return '<section class="panel"><h2>' + title + '</h2>' + (sorted.length ? sorted.map(([i,count])=>'<div class="graph"><span>' + tr(labels[i]) + '</span><meter min="0" max="' + sorted[0][1] + '" value="' + count + '"></meter><strong>' + count + '</strong></div>').join("") : '<p class="muted">'+t("لا توجد بيانات بعد","No data yet")+'</p>') + '</section>';
+    return '<section class="panel"><h2>' + title + '</h2>' + (sorted.length ? sorted.map(([i,count])=>'<div class="graph"><span>' + esc(tr(labels[i])) + '</span><meter min="0" max="' + sorted[0][1] + '" value="' + count + '"></meter><strong>' + count + '</strong></div>').join("") : '<p class="muted">'+t("لا توجد بيانات بعد","No data yet")+'</p>') + '</section>';
   };
   const needsAction=report=>!report.flagged && report.actions.length>0;
   const groups=[
@@ -564,9 +565,9 @@ function overview() {
     [t("متأخرة حاليًا","Currently overdue"),reports.filter(r=>!["closed","returned"].includes(r.stage)&&flagged.includes(r)).length]];
   const visible=all?(groups.find(([key])=>key===reportFilter)?.[2] ?? reports):reports.slice(0,3);
   document.querySelector("#page").innerHTML=profile(state.account)+
-    '<section class="panel inbox"><div class="inbox-head"><h2>'+(all?t("كل البلاغات","All reports"):t("مؤشرات البلاغات","Report indicators"))+'</h2>'+'<div class="inbox-actions">'+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"track","outline")+
+    '<section class="panel inbox"><div class="inbox-head"><h2>'+(all?t("كل البلاغات","All reports"):t("مؤشرات البلاغات","Report indicators"))+'</h2>'+'<div class="inbox-actions">'+""+
     (["risk","admin"].includes(state.profile?.role)?button(t("التقارير","Reports"),"register-reports","outline"):"")+
-    button(t("＋ بلاغ جديد","＋ New report"),"inbox-new")+'</div></div>'+
+    '</div></div>'+
     (!all && state.stats?'<div class="metrics">'+metrics.map(([label,value])=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>').join("")+'</div>':"")+
     '<div class="report-filters" role="group" aria-label="'+t("تصفية البلاغات","Filter reports")+'">'+groups.map(([key,label,items])=>
       '<button type="button" id="filter-'+key+'" aria-pressed="'+(key===reportFilter)+'"><span>'+label+'</span><strong'+(key==="action" && items.length?' class="action-count"':"")+'>'+items.length+'</strong></button>'
@@ -574,7 +575,7 @@ function overview() {
     '<div class="inbox-head"><h2>'+ (all?t("قائمة البلاغات","Report list"):t("آخر ثلاثة بلاغات","Latest three reports"))+'</h2>'+(all?"":button(t("عرض كل البلاغات","View all reports"),"all-reports","outline"))+'</div>'+
     (all?'<div class="admin-filters"><label>'+t("بحث برقم البلاغ أو القسم","Search by number or department")+'<input id="inbox-query" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input id="inbox-from" type="date"></label><label>'+t("إلى","Through")+'<input id="inbox-to" type="date"></label></div><p id="inbox-count" role="status"></p>':"")+
     (visible.length ? visible.map((r,i)=>'<button class="report-row" id="report-'+i+'"><span class="row-title"><b dir="ltr">'+esc(r.id)+
-      '</b><small>'+tr(depts[r.sections["1"].reporting])+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
+      '</b><small>'+esc(tr(depts[r.sections["1"].reporting]))+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
       tr(stages[r.stage])+'</span>'+(needsAction(r)?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
       (flagged.includes(r)?'<span class="pill extreme">'+t("تجاوز المهلة","Overdue")+'</span>':"")+'</span><span class="row-arrow" aria-hidden="true">›</span></button>').join("") :
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
