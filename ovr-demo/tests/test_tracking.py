@@ -32,3 +32,11 @@ def test_valid_long_key_from_shared_ip():
     legacy="opaque_history_key"
     old=hashlib.sha256(legacy.encode()).hexdigest()
     assert t.matches_tracking_key(t.wrap_digest(old),legacy)
+
+def test_short_key_lock_is_strict_and_local():
+    db=sqlite3.connect(":memory:");db.execute("create table tracking_attempts(report_id primary key,failures,retry_after)")
+    row={"token":hashlib.sha256(b"012345").hexdigest()}
+    for stamp in (1,4,10):
+        with pytest.raises(LookupError):t.check_attempt(db,"r","ip","999999",row,stamp)
+    assert t.throttled_short(db,"r","ip","012345",3000)
+    t.check_attempt(db,"r","other","012345",row,3000)

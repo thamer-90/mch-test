@@ -27,7 +27,6 @@ const errors = {
   too_many_requests:["محاولات كثيرة. حاول بعد خمس دقائق.","Too many attempts. Try again in five minutes."],
   account_pending:["حسابك بانتظار موافقة مسؤول النظام.","Your account is awaiting administrator approval."],
   account_disabled:["الحساب معطّل. تواصل مع مسؤول النظام.","This account is disabled. Contact the administrator."],
-  tracking_retry:["محاولات التتبّع كثيرة. حاول بعد ساعة.","Too many tracking attempts. Try again in an hour."],
   email_domain:["اختر نطاق البريد الوظيفي.","Select a work email domain."],
   password_policy:["اختر كلمة مرور من 8 خانات على الأقل، غير شائعة وتختلف عن اسم المستخدم والبريد وكلمة المرور الحالية.","Choose a password of at least 8 characters, different from common passwords, your username, email and current password."],
   username_taken:["اسم المستخدم مستخدم بالفعل.","That username is already taken."],
@@ -41,6 +40,9 @@ const errors = {
   factors:["اختر ثلاثة عوامل مساهمة كحد أقصى.","Choose up to three contributing factors."],dates:["تحقق من تسلسل وقت الحدث والاكتشاف ومن أن الوقت ليس في المستقبل.","Check that discovery follows the event and is not in the future."],
   denied:["هذه العملية غير متاحة لهذا الحساب أو في حالة البلاغ الحالية.","This action is unavailable for this account or report stage."],
   missing:["تعذّر العثور على البلاغ بهذا الرقم والمفتاح.","No report matches this reference and key."],
+  unavailable:["النظام مشغول مؤقتًا. أعد المحاولة بعد قليل.","The service is temporarily busy. Please try again shortly."],
+  internal:["تعذّر إكمال الطلب. تواصل مع الدعم إذا استمرت المشكلة.","The request could not be completed. Contact support if this continues."],
+  timeout:["انتهت مهلة إرسال الطلب. أعد المحاولة.","The request timed out. Please try again."],
   network:["تعذّر الاتصال بالنظام.","Could not reach the system."]
 };
 let lastInteraction=Date.now();

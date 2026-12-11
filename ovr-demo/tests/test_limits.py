@@ -16,3 +16,12 @@ def test_ip_and_work(monkeypatch):
     with pytest.raises(limits.Throttled):limits.verify_work(db,"other","register",proof)
     limits.verify_work(db,"ip","register",proof)
     with pytest.raises(limits.Throttled):limits.verify_work(db,"ip","register",proof)
+
+def test_account_scope_and_dummy_hash(monkeypatch,tmp_path):
+    import app,secrets
+    monkeypatch.setattr(app,"DB",tmp_path/"db");app.init()
+    with app.connect() as db:
+        with pytest.raises(app.Invalid):app.require_login_password(db,"account|first","bad",app.DUMMY_HASH)
+        with pytest.raises(app.LoginThrottled):app.require_login_password(db,"account|first","bad",app.DUMMY_HASH)
+        pw=secrets.token_hex(8)
+        app.require_login_password(db,"account|other",pw,app.stored_password(pw))

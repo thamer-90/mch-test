@@ -66,7 +66,7 @@ def check_attempt(db, identifier, ip, token, row, timestamp, verified=None):
         db.execute("DELETE FROM tracking_attempts WHERE report_id=?", (scope,))
         return
     failures = min(12,entry[0]+1) if entry and float(entry[1])+3600 > timestamp else 1
-    delay = min(3600 if len(token.strip()) == 6 else 30, 2 ** failures)
+    delay = 3600 if strict and failures>=3 else min(30,2**failures)
     db.execute("INSERT OR REPLACE INTO tracking_attempts VALUES (?,?,?)", (scope, failures, timestamp+delay))
     db.execute("DELETE FROM tracking_attempts WHERE CAST(retry_after AS REAL) < ?", (timestamp-7200,))
     db.commit()

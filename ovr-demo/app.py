@@ -446,13 +446,18 @@ def score(sections):
     return (matrix["impact"] + 1) * (matrix["likelihood"] + 1)
 
 
+def timeline_date(value):
+    date=datetime.fromisoformat(value)
+    return date if date.tzinfo is not None else date.replace(tzinfo=LOCAL)
+
+
 def deadlines(s, timeline):
-    submitted = datetime.fromisoformat(timeline["create"])
+    submitted = timeline_date(timeline["create"])
     result = {"receipt": submitted + timedelta(hours=24)}
     if "review" in timeline and (score(s) or 99) <= 6:
-        result["response"] = datetime.fromisoformat(timeline["review"]) + timedelta(days=10)
+        result["response"] = timeline_date(timeline["review"]) + timedelta(days=10)
     if "respond" in timeline:
-        due = datetime.fromisoformat(timeline["respond"])
+        due = timeline_date(timeline["respond"])
         for _ in range(2):
             due += timedelta(days=1)
             while due.weekday() in (4, 5):
@@ -462,7 +467,7 @@ def deadlines(s, timeline):
     for key, due in result.items():
         action = {"receipt":"receive", "response":"respond", "feedback":"release" if "release" in timeline else os.getenv("OVR_FEEDBACK_EVENT","feedback_sent")}[key]
         if action in timeline:
-            state = "met" if datetime.fromisoformat(timeline[action]) <= due else "late"
+            state = "met" if timeline_date(timeline[action]) <= due else "late"
         else:
             state = "overdue" if now() > due else "pending"
         out[key] = {"due":due.isoformat(), "state":state}
@@ -682,7 +687,7 @@ class LoginThrottled(limits.Throttled):
     pass
 
 
-def require_admin_password(db,scope,password,stored):
+def require_login_password(db,scope,password,stored):
     current = time.time()
     limit = db.execute("SELECT failures,until_at FROM auth_limits WHERE scope=?", (scope,)).fetchone()
     active = limit and limit["until_at"] > current
@@ -785,7 +790,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.command=="POST":
                     if path in ("/api/login","/api/register") or (path=="/api/create" and isinstance(payload.get("5"),dict) and payload["5"].get("anonymous") is True):
                         purpose=path.split("/")[-1]
-                        limits.budget(db,purpose+"|"+ip,{"login":60,"register":12,"create":20}[purpose])
+                        default={"login":60,"register":12,"create":20}[purpose]
+                        threshold=max(1,int(os.getenv("OVR_LIMIT_"+purpose.upper(),str(default))))
+                        limits.budget(db,purpose+"|"+ip,threshold)
                         if purpose!="login": limits.verify_work(db,ip,purpose,payload.get("proof"))
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
                 cutoff=time.time()-max(1,int(os.getenv("OVR_IDLE_MINUTES","30")))*60
@@ -849,7 +856,7 @@ class Handler(BaseHTTPRequestHandler):
 
                         role,status,_,override=account_control(db,account,None)
                         stored=override or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else saved["password_hash"] if saved else None)
-                        require_admin_password(db,"login:"+digest(username+"|"+ip),password,stored or DUMMY_HASH)
+                        require_login_password(db,"login:"+digest(username+"|"+ip),password,stored or DUMMY_HASH)
                         fresh=db.execute("SELECT password_hash FROM staff_accounts WHERE account=?", (account,)).fetchone()
                         role,status,_,latest=account_control(db,account,None)
                         latest=latest or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else fresh[0] if fresh else None)

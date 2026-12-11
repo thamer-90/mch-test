@@ -20,3 +20,6 @@ def test_harm():
     assert injury(injury=0,harm=2)["harm"]==2
     assert "harm" not in injury(injury=1,harm=2)
     with pytest.raises(app.Invalid):injury(injury=0)
+
+def test_older_timeline_without_offset():
+    assert app.deadlines({},{"create":"2020-01-01T12:00:00"})["receipt"]["state"]=="overdue"
