@@ -630,13 +630,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         return
 
-    def send(self, data, code=200, content="application/json; charset=utf-8", cookie=None):
+    def send(self, data, code=200, content="application/json; charset=utf-8", cookie=None,etag=None):
         if not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", content)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control","public, max-age=0, must-revalidate" if etag else "no-store")
+        if etag: self.send_header("ETag",etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         if os.environ.get("OVR_PUBLIC") == "1":
@@ -655,7 +656,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"status":"ok"})
         if self.path in STATIC:
             file, content = STATIC[self.path]
-            return self.send((ROOT / file).read_bytes(), content=content)
+            data=(ROOT/file).read_bytes()
+            etag='"'+hashlib.sha256(data).hexdigest()+'"'
+            if self.headers.get("If-None-Match")==etag: return self.send(b"",304,content,etag=etag)
+            return self.send(data,content=content,etag=etag)
         self.dispatch({})
 
     def do_POST(self):
