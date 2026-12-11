@@ -675,14 +675,21 @@ class Handler(BaseHTTPRequestHandler):
                             if len(password) < 8 or password == "12345678":
                                 raise Invalid("password_policy")
                             name, department = payload.get("name"), payload.get("department")
-                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or department not in active_departments(db):
+                            role = payload.get("role", "reporter")
+                            if role not in ("reporter", "manager", "risk"):
+                                raise Invalid("invalid")
+                            if role == "risk":
+                                department = None
+                            elif type(department) is not int or department not in active_departments(db):
+                                raise Invalid("invalid")
+                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
                                 raise Invalid("invalid")
                             account = "staff-" + secrets.token_hex(12)
                             stored = stored_password(password)
                             mobile, title = reporter_contact(payload)
                             db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
-                                       (username,account,name.strip(),department,username+"@"+domain,stored,mobile,title))
-                            db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,"reporter","pending",department,None))
+                                       (username,account,name.strip(),department if department is not None else -1,username+"@"+domain,stored,mobile,title))
+                            db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,role,"pending",department,None))
                             db.commit()
                             return self.send({"pending":True})
                         if not account or (account!=ADMIN_ACCOUNT and not account.startswith("staff-")):
@@ -763,15 +770,15 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(username, str):
                 raise Invalid("invalid")
             candidate = db.execute(
-                "SELECT d.account,c.department FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
-                "WHERE d.username=? AND c.role='reporter' AND c.status='pending'", (username,)
+                "SELECT d.account,c.department,c.role FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
+                "WHERE d.username=? AND c.role IN ('reporter','manager','risk') AND c.status='pending'", (username,)
             ).fetchone()
-            if not candidate or (account_role == "manager" and candidate["department"] != department):
+            if not candidate or (account_role == "manager" and (candidate["role"] != "reporter" or candidate["department"] != department)):
                 raise PermissionError()
             status = "active" if self.path.endswith("/approve") else "disabled"
             db.execute("UPDATE account_controls SET status=? WHERE account=?", (status,candidate["account"]))
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
-                       (account,username,"reporter",status,candidate["department"],0,now().isoformat()))
+                       (account,username,candidate["role"],status,candidate["department"],0,now().isoformat()))
             return dict(success=True)
         if self.path == "/api/admin/departments" and self.command == "POST":
             if account_role != "admin":
@@ -807,8 +814,8 @@ class Handler(BaseHTTPRequestHandler):
             pending = []
             if account_role in ("manager","admin") and not needs_setup:
                 pending = [dict(item) for item in db.execute(
-                    "SELECT d.username,d.display_name,d.email,d.mobile,d.job_title,c.department FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
-                    "WHERE c.role='reporter' AND c.status='pending' AND (?='admin' OR c.department=?) ORDER BY d.display_name", (account_role,department)
+                    "SELECT d.username,d.display_name,d.email,d.mobile,d.job_title,c.department,c.role FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
+                    "WHERE c.role IN ('reporter','manager','risk') AND c.status='pending' AND (?='admin' OR (c.role='reporter' AND c.department=?)) ORDER BY d.display_name", (account_role,department)
                 )]
             return dict(account=account,profile=profile,reports=reports,stats=stats,pending_accounts=pending)
         if self.command != "POST":
