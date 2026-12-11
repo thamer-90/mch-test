@@ -179,7 +179,7 @@ function login() {
     '<section class="access-intro"><div class="access-art" aria-hidden="true"><i></i><i></i><i></i></div><div class="access-copy"><h1>'+
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
     t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
-    '</p></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
+    '</p><div class="guest-actions">'+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</div></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
@@ -477,7 +477,7 @@ function register() {
     } finally { submit.disabled=false; }
   });
 }
-async function refresh() { state = await api("state"); schema = state.account ? await api("schema") : null; render(); }
+async function refresh() { state = await api("state"); schema = await api("schema"); render(); }
 function scoreInfo(score) {
   if (!score) return ["", ""];
   if (score <= 3) return ["low",t("منخفض","Low")];
