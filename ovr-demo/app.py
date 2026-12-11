@@ -233,6 +233,8 @@ def manage_departments(db,payload):
 def manage_accounts(db, method, payload, actor, at):
     if method == "GET":
         accounts = [(ADMIN_USERNAME,ADMIN_ACCOUNT,ACCOUNT_NAMES[ADMIN_ACCOUNT],None,None,True)]
+        accounts.extend((r["username"],r["account"],[r["display_name"]]*2,r["email"],r["department"],True)
+                        for r in db.execute("SELECT * FROM demo_accounts WHERE account LIKE 'staff-%'"))
         entries = []
         for user,key,names,email,department,private_password in accounts:
             role,status,department,override = account_control(db,key,department)
@@ -245,13 +247,39 @@ def manage_accounts(db, method, payload, actor, at):
     if not isinstance(username, str) or username == ADMIN_USERNAME:
         raise Invalid("invalid")
     registered = db.execute("SELECT * FROM demo_accounts WHERE username=?", (username,)).fetchone()
+    operation=payload.get("operation","edit")
+    if operation=="create":
+        if not re.fullmatch(USERNAME_PATTERN,username) or len(username)>64 or username!=username.lower() or username in USERNAMES or registered:
+            raise Invalid("username_taken")
+        name,domain,password=payload.get("name"),payload.get("domain"),payload.get("password")
+        if not isinstance(name,str) or not 1<=len(name.strip())<=60 or domain not in EMAIL_DOMAINS:
+            raise Invalid("invalid")
+        if not isinstance(password,str) or not 12<=len(password)<=128:
+            raise Invalid("admin_password_policy")
+        mobile,title=reporter_contact(payload)
+        target="staff-"+secrets.token_hex(16)
+        db.execute("INSERT INTO demo_accounts(username,account,display_name,department,email,mobile,job_title,password_hash) VALUES (?,?,?,?,?,?,?,?)",
+                   (username,target,name.strip(),-1,username+"@"+domain,mobile,title,stored_password(password)))
+        registered=db.execute("SELECT * FROM demo_accounts WHERE account=?",(target,)).fetchone()
+    elif operation not in ("edit","delete"):
+        raise Invalid("invalid")
     target = USERNAMES.get(username) or (registered["account"] if registered else None)
     if not target:
         raise LookupError()
     if target == actor:
         raise PermissionError()
+    if operation=="delete":
+        if db.execute("SELECT 1 FROM reports WHERE owner=? LIMIT 1",(target,)).fetchone() or db.execute("SELECT 1 FROM audit WHERE actor=? LIMIT 1",(target,)).fetchone():
+            raise Invalid("account_has_history")
+        role,_,dept,_=account_control(db,target,registered["department"])
+        db.execute("DELETE FROM sessions WHERE account=?",(target,))
+        db.execute("DELETE FROM mail_queue WHERE account=?",(target,))
+        db.execute("DELETE FROM account_controls WHERE account=?",(target,))
+        db.execute("DELETE FROM demo_accounts WHERE account=?",(target,))
+        db.execute("INSERT INTO account_audit(actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,0,?)",(actor,username,role,"deleted",dept,at))
+        return dict(success=True)
     role,status,department = (payload.get("role"),payload.get("status"),payload.get("department"))
-    if role not in ADMIN_ROLES or status not in ACCOUNT_STATES:
+    if role not in ("reporter","manager","risk") or status not in ACCOUNT_STATES:
         raise Invalid("invalid")
     original_department = registered["department"] if registered else ROLES[target]
     _, _, current_department, override = account_control(db, target, original_department)
@@ -264,8 +292,12 @@ def manage_accounts(db, method, payload, actor, at):
         raise Invalid("admin_password_policy")
     if role == "admin" and not (password or override or (registered and registered["password_hash"])):
         raise Invalid("admin_password_policy")
+    name=payload.get("name",registered["display_name"])
+    if not isinstance(name,str) or not 1<=len(name.strip())<=60:
+        raise Invalid("invalid")
+    db.execute("UPDATE demo_accounts SET display_name=?,department=? WHERE account=?",(name.strip(),department if department is not None else -1,target))
     db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
-               (target,role,status,department,stored_password(password) if password else override))
+               (target,role,status,department,stored_password(password) if password and operation!="create" else override))
     db.execute("DELETE FROM sessions WHERE account=?", (target,))
     db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                (actor,username,role,status,department,bool(password),at))
@@ -621,31 +653,45 @@ class Handler(BaseHTTPRequestHandler):
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
                 session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>?", (digest(session_id[1]),now().isoformat())).fetchone() if session_id else None
                 account = session["account"] if session else None
-                if account != ADMIN_ACCOUNT:
-                    account = None
-                if account and account_control(db,account,None)[1] != "active":
-                    account = None
-                if self.path == "/api/register":
-                    raise PermissionError()
-                if not account and self.path not in ("/api/login","/api/logout"):
-                    if self.command=="GET" and self.path=="/api/state":
-                        return self.send(dict(account=None,profile=None,reports=[],stats=None,pending_accounts=[]))
-                if self.command == "POST" and self.path in ("/api/login","/api/logout"):
+                if account and account!=ADMIN_ACCOUNT and not db.execute("SELECT 1 FROM demo_accounts d JOIN account_controls c ON c.account=d.account WHERE d.account=? AND d.account LIKE 'staff-%' AND c.status='active'",(account,)).fetchone():
+                    account=None
+                if not account and self.command=="GET" and self.path=="/api/state":
+                    return self.send(dict(account=None,profile=None,reports=[],stats=None,pending_accounts=[]))
+                if self.command == "POST" and self.path in ("/api/login","/api/logout","/api/register"):
                     account = None
                     if self.path != "/api/logout":
-                        username, password = payload.get("username"), payload.get("password")
-                        if not isinstance(username, str) or len(username) > 64 or not re.fullmatch(USERNAME_PATTERN, username):
+                        username,password=payload.get("username"),payload.get("password")
+                        if not isinstance(username,str) or not re.fullmatch(USERNAME_PATTERN,username) or len(username)>64 or not isinstance(password,str) or len(password)>128:
                             raise Invalid("credentials")
-                        if not isinstance(password, str) or len(password) > 128:
+                        username=username.lower()
+                        saved=db.execute("SELECT * FROM demo_accounts WHERE username=?", (username,)).fetchone()
+                        account=ADMIN_ACCOUNT if username==ADMIN_USERNAME else saved["account"] if saved else None
+                        if self.path=="/api/register":
+                            if account:
+                                raise Invalid("username_taken")
+                            domain = payload.get("domain")
+                            if domain not in EMAIL_DOMAINS:
+                                raise Invalid("email_domain")
+                            if len(password) < 8 or password == "12345678":
+                                raise Invalid("password_policy")
+                            name, department = payload.get("name"), payload.get("department")
+                            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or type(department) is not int or department not in active_departments(db):
+                                raise Invalid("invalid")
+                            account = "staff-" + secrets.token_hex(12)
+                            stored = stored_password(password)
+                            mobile, title = reporter_contact(payload)
+                            db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
+                                       (username,account,name.strip(),department,username+"@"+domain,stored,mobile,title))
+                            db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,"reporter","pending",department,None))
+                            db.commit()
+                            return self.send({"pending":True})
+                        if not account or (account!=ADMIN_ACCOUNT and not account.startswith("staff-")):
                             raise Invalid("credentials")
-                        username = username.lower()
-                        if username != ADMIN_USERNAME or self.path != "/api/login":
-                            raise Invalid("credentials")
-                        account = ADMIN_ACCOUNT
-                        _,status,_,override = account_control(db,account,None)
-                        require_admin_password(db,"login",password,override or os.environ.get("OVR_ADMIN_HASH"))
-                        if status != "active":
-                            raise PermissionError()
+                        role,status,_,override=account_control(db,account,None)
+                        stored=override or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else saved["password_hash"])
+                        require_admin_password(db,"login:"+account,password,stored)
+                        if status!="active":
+                            raise Invalid("account_pending" if status=="pending" else "account_disabled")
                     if session:
                         db.execute("DELETE FROM sessions WHERE id=?", (digest(session_id[1]),))
                     value = secrets.token_hex(32) if account else ""
@@ -669,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error":"missing"}, 404)
 
     def handle_api(self, db, payload, account):
-        if account != ADMIN_ACCOUNT:
+        if not account:
             if self.command=="GET" and self.path=="/api/schema":
                 pass
             elif self.command=="POST" and self.path=="/api/create":
@@ -689,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
             sections = {**SECTIONS,1:dict(SECTIONS[1],fields=fields)}
             active = [row["id"] for row in sorted(rows,key=lambda row:row["position"]) if row["active"]]
             return dict(sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
-        registered = None
+        registered = db.execute("SELECT * FROM demo_accounts WHERE account=?", (account,)).fetchone() if account and account!=ADMIN_ACCOUNT else None
         department = registered["department"] if registered else ROLES.get(account)
         account_role,_,department,account_password=account_control(db,account,department)
         needs_setup = account == ADMIN_ACCOUNT and account_password is None
@@ -710,8 +756,6 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                        (account,ADMIN_USERNAME if account == ADMIN_ACCOUNT else registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account),"admin","active",None,1,now().isoformat()))
             return dict(success=True)
-        if self.path in ("/api/department/approve","/api/department/reject","/api/profile","/api/profile/password") or (self.path=="/api/admin/accounts" and self.command!="GET"):
-            raise PermissionError()
         if self.path in ("/api/department/approve", "/api/department/reject") and self.command == "POST":
             if account_role not in ("admin", "manager") or (account_role == "manager" and department is None):
                 raise PermissionError()
