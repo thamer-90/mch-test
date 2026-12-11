@@ -1,3 +1,4 @@
+from tracking import create_tracking_key, matches_tracking_key, encode, check_attempt
 import hashlib
 import json
 import os
@@ -395,27 +396,6 @@ def deadlines(s, timeline):
             state = "overdue" if now() > due else "pending"
         out[key] = {"due":due.isoformat(), "state":state}
     return out
-
-
-TRACKING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-
-
-def create_tracking_key():
-    return f"{secrets.randbelow(1000000):06d}"
-
-
-def matches_tracking_key(stored, provided):
-    if not stored or not provided:
-        return False
-    if secrets.compare_digest(stored, digest(provided)):
-        return True
-    compact = re.sub(r"[\s-]", "", provided).upper()
-    if len(compact) == 6 and all(char in TRACKING_ALPHABET+"01" for char in compact):
-        return secrets.compare_digest(stored, digest(compact))
-    if len(compact) != 16 or not all(char in TRACKING_ALPHABET for char in compact):
-        return False
-    canonical = "-".join(compact[i:i + 4] for i in range(0, 16, 4))
-    return secrets.compare_digest(stored, digest(canonical))
 
 
 def access(row, s, account, token, role, department):
@@ -865,7 +845,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not db.execute("SELECT 1 FROM reports WHERE id = ?", (identifier,)).fetchone():
                     break
             token = create_tracking_key() if anonymous else None
-            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,digest(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2, **({"short_tracking":True} if token else {})})))
+            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,encode(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             return dict(id=identifier,token=token)
         if self.path not in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags"):
@@ -874,21 +854,11 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(identifier,str) or (token is not None and not isinstance(token,str)):
             raise Invalid("invalid")
         row = db.execute("SELECT * FROM reports WHERE id=?", (identifier,)).fetchone()
+        if token:
+            check_attempt(db,identifier,self.client_address[0],token,row,time.time())
         if not row:
             raise LookupError()
         s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
-        if timeline.get("short_tracking") and token:
-            attempt = db.execute("SELECT failures,retry_after FROM tracking_attempts WHERE report_id=?", (identifier,)).fetchone()
-            active = attempt and attempt["retry_after"] > at
-            if active and attempt["failures"] >= 6:
-                raise Invalid("tracking_retry")
-            if not matches_tracking_key(row["token"], token):
-                failures = attempt["failures"] + 1 if active else 1
-                retry_after = attempt["retry_after"] if active else (now()+timedelta(hours=1)).isoformat()
-                db.execute("INSERT OR REPLACE INTO tracking_attempts VALUES (?,?,?)", (identifier,failures,retry_after))
-                db.commit()
-                raise LookupError()
-            db.execute("DELETE FROM tracking_attempts WHERE report_id=?", (identifier,))
         role = access(row,s,account,token,account_role,department)
         if not role:
             raise LookupError()
