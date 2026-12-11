@@ -43,6 +43,18 @@ const errors = {
   network:["تعذّر الاتصال بالنظام.","Could not reach the system."]
 };
 async function api(path, data) {
+  if(path==="register" || (path==="create" && data?.[5]?.anonymous)){
+    const work=await api("work/"+path);
+    if(work.difficulty){
+      const prefix="0".repeat(work.difficulty), encoder=new TextEncoder();
+      for(let nonce=0;;nonce++){
+        const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(work.challenge+":"+nonce)));
+        if(Array.from(bytes.slice(0,3),x=>x.toString(16).padStart(2,"0")).join("").startsWith(prefix)){
+          data={...data,proof:{challenge:work.challenge,nonce}};break;
+        }
+      }
+    }
+  }
   const options = data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)};
   let response;
   try { response = await fetch("/api/" + path, options); }

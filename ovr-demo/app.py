@@ -1,3 +1,5 @@
+import logging
+import limits
 from tracking import create_tracking_key, matches_tracking_key, encode, check_attempt
 import hashlib
 import json
@@ -22,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("OVR_DB", ROOT / "ovr-demo.sqlite3"))
 LOCAL = timezone(timedelta(hours=3))
 ADMIN_ACCOUNT = "admin-root"
-ADMIN_USERNAME = "ovr-admin"
+ADMIN_USERNAME = os.getenv("OVR_ADMIN_USERNAME","ovr-admin").lower()
 ADMIN_ROLES = ("reporter", "manager", "risk", "admin")
 ACCOUNT_STATES = ("pending", "active", "disabled")
 ROLES = {ADMIN_ACCOUNT: None}
@@ -73,6 +75,8 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 def init():
     with closing(connect()) as db, db:
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS rate_limits(scope TEXT PRIMARY KEY,uses INTEGER,expires INTEGER);
+            CREATE INDEX IF NOT EXISTS rate_expiry ON rate_limits(expires);
             CREATE TABLE IF NOT EXISTS auth_limits (
                 scope TEXT PRIMARY KEY, failures INTEGER NOT NULL, until_at REAL NOT NULL
             );
@@ -202,6 +206,9 @@ def account_control(db, account, department):
 def stored_password(password):
     salt = secrets.token_hex(16)
     return salt + ":" + password_hash(password, salt)
+
+
+DUMMY_HASH = stored_password(secrets.token_urlsafe(40))
 
 
 def verify_password(password, stored):
@@ -571,7 +578,7 @@ def mail_worker():
         time.sleep(10)
 
 
-class LoginThrottled(Exception):
+class LoginThrottled(limits.Throttled):
     pass
 
 
@@ -579,11 +586,13 @@ def require_admin_password(db,scope,password,stored):
     current = time.time()
     limit = db.execute("SELECT failures,until_at FROM auth_limits WHERE scope=?", (scope,)).fetchone()
     active = limit and limit["until_at"] > current
-    if active and limit["failures"] >= 8:
+    if active:
+        logging.warning("Authentication temporarily delayed")
         raise LoginThrottled()
     if not isinstance(password,str) or len(password)>128 or not verify_password(password,stored):
+        failures=min(9,limit["failures"]+1) if limit and limit["until_at"]+900>current else 1
         db.execute("INSERT OR REPLACE INTO auth_limits VALUES (?,?,?)",
-                   (scope,limit["failures"]+1 if active else 1,limit["until_at"] if active else current+300))
+                   (scope,failures,current+min(300,2**(failures-1))))
         db.commit()
         raise Invalid("credentials")
     db.execute("DELETE FROM auth_limits WHERE scope=?",(scope,))
@@ -633,6 +642,17 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self, payload):
         try:
             with closing(connect()) as db, db:
+                ip=limits.client_ip(self)
+                path=self.path
+                if self.command=="GET" and path.startswith("/api/work/"):
+                    purpose=path.removeprefix("/api/work/")
+                    if purpose not in ("register","create"): raise LookupError()
+                    return self.send(limits.challenge(ip,purpose))
+                if self.command=="POST":
+                    if path in ("/api/login","/api/register") or (path=="/api/create" and isinstance(payload.get("5"),dict) and payload["5"].get("anonymous") is True):
+                        purpose=path.split("/")[-1]
+                        limits.budget(db,purpose+"|"+ip,{"login":60,"register":12,"create":20}[purpose])
+                        if purpose!="login": limits.verify_work(db,ip,purpose,payload.get("proof"))
                 if self.command == "POST":
                     db.execute("BEGIN IMMEDIATE")
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
@@ -652,8 +672,7 @@ class Handler(BaseHTTPRequestHandler):
                         saved=db.execute("SELECT * FROM demo_accounts WHERE username=?", (username,)).fetchone()
                         account=ADMIN_ACCOUNT if username==ADMIN_USERNAME else saved["account"] if saved else None
                         if self.path=="/api/register":
-                            if account:
-                                raise Invalid("username_taken")
+                            existing=bool(account)
                             domain = payload.get("domain")
                             if domain not in EMAIL_DOMAINS:
                                 raise Invalid("email_domain")
@@ -672,16 +691,17 @@ class Handler(BaseHTTPRequestHandler):
                             account = "staff-" + secrets.token_hex(12)
                             stored = stored_password(password)
                             mobile, title = reporter_contact(payload)
+                            if existing: return self.send({"pending":True})
                             db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
                                        (username,account,name.strip(),department if department is not None else -1,username+"@"+domain,stored,mobile,title))
                             db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,role,"pending",department,None))
                             db.commit()
                             return self.send({"pending":True})
-                        if not account or (account!=ADMIN_ACCOUNT and not account.startswith("staff-")):
-                            raise Invalid("credentials")
+
                         role,status,_,override=account_control(db,account,None)
-                        stored=override or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else saved["password_hash"])
-                        require_admin_password(db,"login:"+account,password,stored)
+                        stored=override or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else saved["password_hash"] if saved else None)
+                        require_admin_password(db,"login:"+digest(username+"|"+ip),password,stored or DUMMY_HASH)
+                        if not account: raise Invalid("credentials")
                         if status!="active":
                             raise Invalid("account_pending" if status=="pending" else "account_disabled")
                     if session:
@@ -695,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.handle_api(db, payload, account)
                 db.commit()
                 self.send(result)
-        except LoginThrottled:
+        except limits.Throttled:
             self.send({"error":"too_many_requests"},429)
         except Invalid as exc:
             self.send({"error":str(exc)}, 400)
@@ -855,7 +875,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Invalid("invalid")
         row = db.execute("SELECT * FROM reports WHERE id=?", (identifier,)).fetchone()
         if token:
-            check_attempt(db,identifier,self.client_address[0],token,row,time.time())
+            check_attempt(db,identifier,limits.client_ip(self),token,row,time.time())
         if not row:
             raise LookupError()
         s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
