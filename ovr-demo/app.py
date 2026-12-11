@@ -1,3 +1,4 @@
+import identity
 import ledger
 import service
 import logging
@@ -79,6 +80,7 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 def init():
     with closing(connect()) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
+        db.executescript(identity.DDL)
         db.executescript(ledger.DDL)
         db.executescript("""
             CREATE TABLE IF NOT EXISTS rate_limits(scope TEXT PRIMARY KEY,uses INTEGER,expires INTEGER);
@@ -179,6 +181,11 @@ def init():
         for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
                 db.execute(f"ALTER TABLE demo_accounts ADD COLUMN {column} TEXT")
+        if "last_seen" not in {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}:
+            db.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
+            db.execute("DELETE FROM sessions")
+            for r in db.execute("SELECT d.account,d.email FROM demo_accounts d JOIN account_controls c USING(account) WHERE c.status='pending'"):
+                identity.issue_email(db,r["account"],r["email"])
     if cleaned:
         print("Administrator-only initialization committed; trial reports and staff accounts cleared.", flush=True)
 
@@ -249,6 +256,11 @@ def manage_departments(db,payload):
     return dict(ok=True)
 
 
+def password_policy(value,user,email,current_hash=None):
+    if not identity.password_ok(value,user,email) or (current_hash and verify_password(value,current_hash)):
+        raise Invalid("password_policy")
+
+
 def manage_accounts(db, method, payload, actor, at):
     if method == "GET":
         accounts = [(ADMIN_USERNAME,ADMIN_ACCOUNT,ACCOUNT_NAMES[ADMIN_ACCOUNT],None,None,True)]
@@ -273,8 +285,7 @@ def manage_accounts(db, method, payload, actor, at):
         name,domain,password=payload.get("name"),payload.get("domain"),payload.get("password")
         if not isinstance(name,str) or not 1<=len(name.strip())<=60 or domain not in EMAIL_DOMAINS:
             raise Invalid("invalid")
-        if not isinstance(password,str) or not 12<=len(password)<=128:
-            raise Invalid("admin_password_policy")
+        password_policy(password,username,username+"@"+domain)
         mobile,title=reporter_contact(payload)
         target="staff-"+secrets.token_hex(16)
         db.execute("INSERT INTO demo_accounts(username,account,display_name,department,email,mobile,job_title,password_hash) VALUES (?,?,?,?,?,?,?,?)",
@@ -291,6 +302,8 @@ def manage_accounts(db, method, payload, actor, at):
         if db.execute("SELECT 1 FROM reports WHERE owner=? LIMIT 1",(target,)).fetchone() or db.execute("SELECT 1 FROM audit WHERE actor=? LIMIT 1",(target,)).fetchone():
             raise Invalid("account_has_history")
         role,_,dept,_=account_control(db,target,registered["department"])
+        for table in ("email_checks","verification_mail","factors"):
+            db.execute("DELETE FROM "+table+" WHERE account=?",(target,))
         db.execute("DELETE FROM sessions WHERE account=?",(target,))
         db.execute("DELETE FROM mail_queue WHERE account=?",(target,))
         db.execute("DELETE FROM account_controls WHERE account=?",(target,))
@@ -305,10 +318,10 @@ def manage_accounts(db, method, payload, actor, at):
     if (department is not None or role != "risk") and (type(department) is not int or (department not in active_departments(db) and department != current_department)):
         raise Invalid("invalid")
     password = payload.get("password", "")
-    if not isinstance(password, str) or (password and (not 12 <= len(password) <= 128 or password == "12345678")):
-        raise Invalid("admin_password_policy")
-    if role == "admin" and not (password or override or (registered and registered["password_hash"])):
-        raise Invalid("admin_password_policy")
+    if password and operation!="create":
+        password_policy(password,username,registered["email"],override or registered["password_hash"])
+    if status=="active" and db.execute("SELECT 1 FROM email_checks WHERE account=?",(target,)).fetchone():
+        raise Invalid("email_unverified")
     name=payload.get("name",registered["display_name"])
     if not isinstance(name,str) or not 1<=len(name.strip())<=60:
         raise Invalid("invalid")
@@ -537,13 +550,16 @@ def enqueue_mail(db, report, sections, timeline):
                    [(report,row["stage"],account,time.time()) for account in accounts])
 
 
-def deliver_mail(address):
+def deliver_mail(address,code=None):
     msg = EmailMessage()
     msg["From"] = os.environ["OVR_MAIL_FROM"]
     msg["To"] = address
     msg["Subject"] = "OVR | إشعار بإجراء على بلاغ"
     msg.set_content("لديك تحديث في منصة البلاغات. سجّل الدخول للاطلاع عليه.\n"
                     "Please sign in to review your notification.\n" + os.environ["OVR_PORTAL_URL"])
+    if code:
+        msg.replace_header("Subject","OVR | Email verification")
+        msg.set_content("رمز التحقق من البريد / Email verification code: "+code)
     port = int(os.environ.get("OVR_SMTP_PORT","587"))
     context = ssl.create_default_context()
     host = os.environ["OVR_SMTP_HOST"]
@@ -559,6 +575,13 @@ def deliver_mail(address):
 def process_mail():
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        verify_job=db.execute("SELECT * FROM verification_mail WHERE due<=? AND attempts<8 LIMIT 1",(time.time(),)).fetchone()
+        if verify_job:
+            db.execute("UPDATE verification_mail SET due=?,attempts=attempts+1 WHERE account=?",(time.time()+120,verify_job["account"]))
+            db.commit()
+            deliver_mail(verify_job["email"],verify_job["code"])
+            db.execute("DELETE FROM verification_mail WHERE account=? AND code=?",(verify_job["account"],verify_job["code"]))
+            return True
         job = db.execute("SELECT rowid,* FROM mail_queue WHERE due<=? ORDER BY due LIMIT 1",(time.time(),)).fetchone()
         if not job:
             return False
@@ -667,8 +690,13 @@ class Handler(BaseHTTPRequestHandler):
                 if self.command == "POST" and path not in ("/api/login","/api/register"):
                     db.execute("BEGIN IMMEDIATE")
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
-                session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>?", (digest(session_id[1]),now().isoformat())).fetchone() if session_id else None
+                cutoff=time.time()-max(1,int(os.getenv("OVR_IDLE_MINUTES","30")))*60
+                if self.command=="POST" and path not in ("/api/login","/api/register"):
+                    db.execute("DELETE FROM sessions WHERE expires<=? OR last_seen<?",(now().isoformat(),cutoff))
+                session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>? AND last_seen>=?", (digest(session_id[1]),now().isoformat(),cutoff)).fetchone() if session_id else None
                 account = session["account"] if session else None
+                if session and path not in ("/api/login","/api/register"):
+                    db.execute("UPDATE sessions SET last_seen=? WHERE id=?",(time.time(),digest(session_id[1])))
                 if account and account!=ADMIN_ACCOUNT and not db.execute("SELECT 1 FROM demo_accounts d JOIN account_controls c ON c.account=d.account WHERE d.account=? AND d.account LIKE 'staff-%' AND c.status='active'",(account,)).fetchone():
                     account=None
                 if not account and self.command=="GET" and self.path=="/api/state":
@@ -687,8 +715,7 @@ class Handler(BaseHTTPRequestHandler):
                             domain = payload.get("domain")
                             if domain not in EMAIL_DOMAINS:
                                 raise Invalid("email_domain")
-                            if len(password) < 8 or password == "12345678":
-                                raise Invalid("password_policy")
+                            password_policy(password,username,username+"@"+domain)
                             name, department = payload.get("name"), payload.get("department")
                             role = payload.get("role", "reporter")
                             if role not in ("reporter", "manager", "risk"):
@@ -706,6 +733,7 @@ class Handler(BaseHTTPRequestHandler):
                             db.execute("INSERT INTO demo_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
                                        (username,account,name.strip(),department if department is not None else -1,username+"@"+domain,stored,mobile,title))
                             db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,role,"pending",department,None))
+                            identity.issue_email(db,account,username+"@"+domain)
                             db.commit()
                             return self.send({"pending":True})
 
@@ -716,17 +744,43 @@ class Handler(BaseHTTPRequestHandler):
                         role,status,_,latest=account_control(db,account,None)
                         latest=latest or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else fresh[0] if fresh else None)
                         if not account or latest!=stored: raise Invalid("credentials")
+                        check=db.execute("SELECT expires FROM email_checks WHERE account=?",(account,)).fetchone()
+                        if check:
+                            if payload.get("email_code"):
+                                if not identity.verify_email(db,account,str(payload["email_code"])): raise Invalid("verification_invalid")
+                                db.commit()
+                            else:
+                                if check[0]<time.time(): identity.issue_email(db,account,saved["email"])
+                                db.commit()
+                                return self.send({"verify_email":True})
                         if status!="active":
                             raise Invalid("account_pending" if status=="pending" else "account_disabled")
+                    factor_result={}
+                    if self.path=="/api/login":
+                        if payload.get("otp"):
+                            limits.budget(db,"otp|"+account+"|"+ip,10)
+                            db.execute("BEGIN IMMEDIATE")
+                            # Recheck the credential and status after the rate-limit transaction.
+                            fresh=db.execute("SELECT password_hash FROM demo_accounts WHERE account=?",(account,)).fetchone()
+                            role,status,_,override=account_control(db,account,None)
+                            actual=override or (os.getenv("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else fresh[0] if fresh else None)
+                            if status!="active" or actual!=stored: raise Invalid("credentials")
+                        try:
+                            factor_result=identity.factor(db,account,role,str(payload.get("otp","")),payload.get("enroll") is True)
+                        except (ValueError,TypeError):
+                            raise Invalid("verification_invalid")
+                        if factor_result.get("factor_required"):
+                            db.commit()
+                            return self.send(factor_result)
                     if self.path=="/api/login": ledger.append(db,account,role,"login.accepted")
                     if session:
                         db.execute("DELETE FROM sessions WHERE id=?", (digest(session_id[1]),))
                     value = secrets.token_hex(32) if account else ""
                     if account:
-                        db.execute("INSERT INTO sessions VALUES (?,?,?)", (digest(value),account,(now()+timedelta(hours=8)).isoformat()))
+                        db.execute("INSERT INTO sessions VALUES (?,?,?,?)", (digest(value),account,(now()+timedelta(hours=8)).isoformat(),time.time()))
                     db.commit()
                     secure = "; Secure" if os.environ.get("OVR_PUBLIC") == "1" else ""
-                    return self.send({"account":account}, cookie=f"ovr3={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={28800 if account else 0}{secure}")
+                    return self.send({"account":account,**factor_result}, cookie=f"ovr3={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={28800 if account else 0}{secure}")
                 result = self.handle_api(db, payload, account)
                 if self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags","/api/export-event","/api/profile/password") or self.path.startswith(("/api/admin/","/api/department/")):
                     target=payload.get("id") if self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags") else payload.get("username")
@@ -793,8 +847,7 @@ class Handler(BaseHTTPRequestHandler):
             _,_,_,override = account_control(db,account,department)
             stored = override or (os.environ.get("OVR_ADMIN_HASH") if account == ADMIN_ACCOUNT else registered["password_hash"] if registered else None)
             require_admin_password(db,"password-change",current,stored)
-            if not isinstance(new, str) or not 12 <= len(new) <= 128 or new == current:
-                raise Invalid("admin_password_policy")
+            password_policy(new,ADMIN_USERNAME,None,stored)
             db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
                        (account,"admin","active",None,stored_password(new)))
             db.execute("DELETE FROM sessions WHERE account=?", (account,))
@@ -809,7 +862,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Invalid("invalid")
             candidate = db.execute(
                 "SELECT d.account,c.department,c.role FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
-                "WHERE d.username=? AND c.role IN ('reporter','manager','risk') AND c.status='pending'", (username,)
+                "WHERE d.username=? AND c.role IN ('reporter','manager','risk') AND c.status='pending' AND NOT EXISTS(SELECT 1 FROM email_checks v WHERE v.account=c.account)", (username,)
             ).fetchone()
             if not candidate or (account_role == "manager" and (candidate["role"] != "reporter" or candidate["department"] != department)):
                 raise PermissionError()
@@ -857,7 +910,7 @@ class Handler(BaseHTTPRequestHandler):
             if account_role in ("manager","admin") and not needs_setup:
                 pending = [dict(item) for item in db.execute(
                     "SELECT d.username,d.display_name,d.email,d.mobile,d.job_title,c.department,c.role FROM demo_accounts d JOIN account_controls c ON c.account=d.account "
-                    "WHERE c.role IN ('reporter','manager','risk') AND c.status='pending' AND (?='admin' OR (c.role='reporter' AND c.department=?)) ORDER BY d.display_name", (account_role,department)
+                    "WHERE c.role IN ('reporter','manager','risk') AND c.status='pending' AND NOT EXISTS(SELECT 1 FROM email_checks v WHERE v.account=c.account) AND (?='admin' OR (c.role='reporter' AND c.department=?)) ORDER BY d.display_name", (account_role,department)
                 )]
             return dict(account=account,profile=profile,reports=reports,stats=stats,pending_accounts=pending)
         if self.command != "POST":
@@ -873,8 +926,7 @@ class Handler(BaseHTTPRequestHandler):
             stored = account_password or registered["password_hash"]
             if not isinstance(current,str) or len(current)>128 or not verify_password(current,stored):
                 raise Invalid("credentials")
-            if not isinstance(new,str) or not 8 <= len(new) <= 128 or new in (current,"12345678"):
-                raise Invalid("password_policy")
+            password_policy(new,registered["username"],registered["email"],stored)
             db.execute("UPDATE demo_accounts SET password_hash=? WHERE account=?", (stored_password(new),account))
             db.execute("UPDATE account_controls SET password_hash=NULL WHERE account=?", (account,))
             db.execute("DELETE FROM sessions WHERE account=?", (account,))

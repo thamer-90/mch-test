@@ -27,11 +27,12 @@ const errors = {
   too_many_requests:["محاولات كثيرة. حاول بعد خمس دقائق.","Too many attempts. Try again in five minutes."],
   account_pending:["حسابك بانتظار موافقة مسؤول النظام.","Your account is awaiting administrator approval."],
   account_disabled:["الحساب معطّل. تواصل مع مسؤول النظام.","This account is disabled. Contact the administrator."],
-  admin_password_policy:["استخدم كلمة مرور خاصة من ١٢ خانة على الأقل للحساب الذي تديره أو عند تغييرها.","Use a dedicated password of at least 12 characters when setting or changing a password."],
   tracking_retry:["محاولات التتبّع كثيرة. حاول بعد ساعة.","Too many tracking attempts. Try again in an hour."],
   email_domain:["اختر نطاق البريد الوظيفي.","Select a work email domain."],
-  password_policy:["اختر كلمة مرور من 8 خانات على الأقل، مختلفة عن كلمة المرور التجريبية.","Choose a password of at least 8 characters, different from the demo password."],
+  password_policy:["اختر كلمة مرور من 8 خانات على الأقل، غير شائعة وتختلف عن اسم المستخدم والبريد وكلمة المرور الحالية.","Choose a password of at least 8 characters, different from common passwords, your username, email and current password."],
   username_taken:["اسم المستخدم مستخدم بالفعل.","That username is already taken."],
+  verification_invalid:["رمز التحقق غير صالح.","Invalid verification code."],
+  email_unverified:["يلزم تأكيد البريد أولًا.","Email verification is required."],
   credentials:["اسم المستخدم أو كلمة المرور غير صحيحة.","Incorrect username or password."],
   save_mismatch:["تعذّر تأكيد التعديل. راجع القيم ثم أعد الحفظ.","Could not confirm the change. Review the values and save again."],
   invalid_mobile:["أدخل رقم جوال يبدأ بـ 05 ويتكوّن من 10 أرقام. يجب أن تتنوع الأرقام الثمانية الأخيرة.","Enter a 10-digit mobile number starting with 05. The last eight digits cannot all be identical."],
@@ -199,6 +200,7 @@ function login() {
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
+    '<label><input id="enroll" type="checkbox">'+t("إعداد تطبيق المصادقة","Set up authenticator")+'</label><div id="login-challenge"></div>'+
     '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+button(t("إنشاء حساب","Create account"),"register","outline register-link")+
     '</section></div>';
   on("guest-report","click",()=>{current="new";render();});
@@ -216,7 +218,19 @@ function login() {
     const submit=e.target.querySelector("button");
     submit.disabled=true;
     try {
-      await api("login",{username:document.querySelector("#username").value,password:document.querySelector("#password").value});
+      const result=await api("login",{otp:document.querySelector("#otp")?.value,email_code:document.querySelector("#email-code")?.value,enroll:document.querySelector("#enroll").checked,username:document.querySelector("#username").value,password:document.querySelector("#password").value});
+      const challenge=document.querySelector("#login-challenge");
+      if(result.verify_email){
+        challenge.innerHTML='<label>'+t("أدخل الرمز المرسل لبريدك الوظيفي","Enter the code sent to your work email")+'<input id="email-code" dir="ltr" required></label>';return;
+      }
+      if(result.factor_required){
+        challenge.innerHTML=(result.setup_key?'<p>'+t("أضف هذا المفتاح في تطبيق المصادقة","Add this key to your authenticator app")+'</p><code dir="ltr">'+esc(result.setup_key)+'</code>':"")+
+          '<label>'+t("رمز المصادقة أو الاسترداد","Authenticator or recovery code")+'<input id="otp" dir="ltr" autocomplete="one-time-code" required></label>';return;
+      }
+      if(result.recovery_codes){
+        challenge.innerHTML='<p>'+t("احفظ رموز الاسترداد في مكان آمن","Store your recovery codes securely")+'</p><p dir="ltr">'+result.recovery_codes.map(esc).join(" · ")+'</p>'+button(t("متابعة","Continue"),"finish-login");
+        on("finish-login","click",refresh);return;
+      }
       await refresh();
     } finally { submit.disabled=false; }
   });
@@ -349,7 +363,7 @@ async function administration() {
     (state.profile.needs_setup?"":button(t("إضافة مستخدم","Add user"),"admin-add-user"))+'</section>'+
     '<details class="panel registration admin-security"><summary>'+t("تغيير كلمة مرور الأدمن","Change admin password")+'</summary><form id="admin-password" class="access-card">'+
     '<label>'+t("كلمة المرور الحالية","Current password")+'<input name="current" type="password" autocomplete="current-password" required></label>'+
-    '<label>'+t("كلمة المرور الجديدة","New password")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>'+
+    '<label>'+t("كلمة المرور الجديدة","New password")+'<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>'+
     '<button type="submit">'+t("حفظ كلمة المرور","Save password")+'</button></form></details>'+
     '<div id="admin-stats" class="admin-stats"></div><section class="panel admin-directory"><div class="admin-title"><h2>'+t("دليل الحسابات","Account directory")+'</h2><span id="admin-count" role="status"></span></div>'+
     '<div class="admin-filters"><label>'+t("البحث بالاسم أو المستخدم أو البريد","Search by name, username or email")+'<input id="admin-search" type="search"></label>'+
@@ -414,7 +428,7 @@ async function administration() {
         '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
         '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
         departmentOptions(departments,(name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>',a.department)+'</select></label>'+
-        '<label>'+t("كلمة مرور جديدة (اختياري)","New password (optional)")+'<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>'+
+        '<label>'+t("كلمة مرور جديدة (اختياري)","New password (optional)")+'<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>'+
         '<button>'+t("حفظ الحساب","Save account")+'</button>'+button(t("حذف الحساب","Delete account"),"delete-user","return-report")+'</form></template></div>';
     }).join(""):'<p>'+t("لا توجد نتائج.","No results.")+'</p>';
     list.insertAdjacentHTML("beforeend",pager.footer);pager.bind();
@@ -459,7 +473,7 @@ async function administration() {
     [...stats.querySelectorAll("button")].find(button=>button.dataset.status===tile.dataset.status)?.focus();
   });
   on("admin-add-user","click",()=>{
-    const dialog=directoryDialog(t("إضافة مستخدم","Add user"),'<form class="admin-edit"><label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60"></label><label>'+t("اسم المستخدم (قبل @)","Username (before @)")+'<input name="username" dir="ltr" required maxlength="64"></label><label>'+t("نطاق البريد","Email domain")+'<select name="domain">'+schema.email_domains.map(d=>'<option value="'+esc(d)+'">@'+esc(d)+'</option>').join("")+'</select></label><label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],"reporter")+'</select></label><label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+departmentOptions(departments,(name,i)=>'<option value="'+i+'">'+esc(tr(name))+'</option>')+'</select></label>'+reporterContactFields()+'<label>'+t("كلمة المرور (١٢ خانة على الأقل)","Password (12 characters minimum)")+'<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><button>'+t("إنشاء الحساب","Create account")+'</button></form>');
+    const dialog=directoryDialog(t("إضافة مستخدم","Add user"),'<form class="admin-edit"><label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60"></label><label>'+t("اسم المستخدم (قبل @)","Username (before @)")+'<input name="username" dir="ltr" required maxlength="64"></label><label>'+t("نطاق البريد","Email domain")+'<select name="domain">'+schema.email_domains.map(d=>'<option value="'+esc(d)+'">@'+esc(d)+'</option>').join("")+'</select></label><label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],"reporter")+'</select></label><label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+departmentOptions(departments,(name,i)=>'<option value="'+i+'">'+esc(tr(name))+'</option>')+'</select></label>'+reporterContactFields()+'<label>'+t("كلمة المرور (٨ خانات على الأقل)","Password (8 characters minimum)")+'<input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></label><button>'+t("إنشاء الحساب","Create account")+'</button></form>');
     const form=dialog.querySelector("form");
     function sync(){form.elements.department.required=form.elements.role.value!=="risk";}
     form.elements.role.onchange=sync;sync();
@@ -532,7 +546,7 @@ function register() {
       const result=await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),role:values.get("role"),department:values.has("department")?Number(values.get("department")):null,password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
       current="home";
       await refresh();
-      if(result.pending) notice(t("أُرسل طلب التسجيل. يمكنك الدخول بعد اعتماد طلبك.","Registration submitted. You can sign in after your request is approved."));
+      if(result.pending) notice(t("سجّل الدخول لتأكيد بريدك الوظيفي، ثم يُحال الطلب للاعتماد.","Sign in to verify your work email. Your request will then be available for approval."));
     } finally { submit.disabled=false; }
   });
 }

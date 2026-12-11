@@ -1,1 +1,2 @@
 sqlcipher3-binary==0.6.0
+pyotp==2.12.5
