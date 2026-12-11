@@ -79,6 +79,9 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 
 
 def init():
+    legacy=Path(DB).with_name("ovr-demo.sqlite3")
+    if not Path(DB).exists() and legacy.exists():
+        raise RuntimeError("Migrate the existing OVR database before starting the service")
     with closing(connect()) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
         tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -963,17 +966,23 @@ class Handler(BaseHTTPRequestHandler):
                     timeline=json.loads(row["timeline"])
                     reports.append(dict(id=row["id"],stage=row["stage"],created=timeline["create"],closed_at=timeline.get("close")))
                     continue
-                s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
-                role = access(row,s,account,None,account_role,department)
+                timeline=json.loads(row["timeline"])
+                sections={"1":{"reporting":row["reporting"],"responding":row["responding"]}}
+                if row["impact"] is not None and row["likelihood"] is not None:
+                    sections["12"]={"impact":row["impact"],"likelihood":row["likelihood"]}
+                if row["has_plan"]: sections["13"]={}
+                if row["has_reporter_feedback"]: sections["14"]={"shared":row["reporter_shared"]}
+                if row["has_manager_feedback"]: sections["15"]={"shared":row["manager_shared"]}
+                role=access(row,sections,account,None,account_role,department)
                 if role:
-                    summary=view(row,s,role,timeline)
-                    reports.append({k:summary[k] for k in ("id","stage","created","closed_at","actions","deadlines","score")})
-                    reports[-1].update(reporting=s["1"]["reporting"],categories=s.get("10",{}).get("category",[]) if role=="risk" else [])
+                    can_assess=role in ("risk","manager")
+                    reports.append(dict(id=row["id"],stage=row["stage"],created=timeline["create"],closed_at=timeline.get("close"),
+                        actions=actions_for(row,sections,role,timeline),score=score(sections) if can_assess else None,
+                        deadlines=deadlines(sections,timeline) if can_assess and row["stage"]!="returned" else {},
+                        reporting=row["reporting"],categories=json.loads(row["categories"] or "[]") if role=="risk" else [],
+                        flagged=bool(row["flagged"]) if role=="risk" else False))
             stats = None
             if account_role == "risk":
-                flagged_ids = {item[0] for item in db.execute("SELECT report FROM report_flags")}
-                for report in reports:
-                    report["flagged"] = report["id"] in flagged_ids
                 stats = dict(depts=Counter(r["reporting"] for r in reports),
                              categories=Counter(c for r in reports for c in r["categories"]))
             pending = []
