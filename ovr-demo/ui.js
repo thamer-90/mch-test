@@ -163,6 +163,7 @@ function render() {
   else if(state.profile?.role==="admin" && current==="admin-departments") departmentAdmin();
   else if(current==="registrations" && ["admin","manager"].includes(state.profile?.role)) registrations();
   else if (current==="account" && loggedIn) myAccount();
+  else if(state.profile?.role==="admin" && ["admin-reports","reports-register"].includes(current)) adminMetadata();
   else if(current==="reports-register" && ["risk","admin"].includes(state.profile?.role)) reportRegister();
   else if (loggedIn) overview();
   else login();
@@ -576,6 +577,13 @@ function downloadRegister(rows) {
   const link=document.createElement("a");
   link.href=URL.createObjectURL(new Blob(parts,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
   link.download="OVR-reports.xlsx";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+function adminMetadata(){
+  const headers=[t("رقم البلاغ","Report"),t("المرحلة","Stage"),t("تاريخ الرفع","Submitted"),t("تاريخ الإغلاق","Closed")];
+  const rows=state.reports.map(r=>[r.id,tr(stages[r.stage]),dateTime(r.created),r.closed_at?dateTime(r.closed_at):"—"]);
+  document.querySelector("#page").innerHTML=heading(t("سجل البلاغات","Report metadata"),"")+
+    '<section class="panel"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+
+    rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table></section>';
 }
 function reportRegister(){
   const headers=[t("رقم البلاغ","Report number"),t("القسم المُبلّغ","Reporting department"),t("مستوى خطورة الحادثة","Incident Risk Level"),t("حالة البلاغ","Report status"),t("تاريخ رفع البلاغ","Submission date"),t("تاريخ إغلاق البلاغ","Closure date")];
