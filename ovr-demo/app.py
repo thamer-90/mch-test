@@ -1,3 +1,4 @@
+import service
 import logging
 import limits
 from tracking import create_tracking_key, matches_tracking_key, encode, check_attempt
@@ -64,6 +65,7 @@ def now():
 
 def connect():
     db = sqlite3.connect(DB, timeout=10)
+    db.execute("PRAGMA busy_timeout=5000")
     db.row_factory = sqlite3.Row
     return db
 
@@ -74,6 +76,7 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 
 def init():
     with closing(connect()) as db, db:
+        db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
             CREATE TABLE IF NOT EXISTS rate_limits(scope TEXT PRIMARY KEY,uses INTEGER,expires INTEGER);
             CREATE INDEX IF NOT EXISTS rate_expiry ON rate_limits(expires);
@@ -620,6 +623,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/healthz":
+            return self.send({"status":"ok"})
         if self.path in STATIC:
             file, content = STATIC[self.path]
             return self.send((ROOT / file).read_bytes(), content=content)
@@ -632,9 +637,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise Invalid("invalid")
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
                 raise Invalid("invalid")
-            payload = json.loads(self.rfile.read(length))
+            payload = json.loads(service.read_body(self,length))
             if not isinstance(payload, dict):
                 raise Invalid("invalid")
+        except TimeoutError:
+            return self.send({"error":"timeout"},408)
         except ValueError:
             return self.send({"error":"invalid"}, 400)
         self.dispatch(payload)
@@ -653,7 +660,7 @@ class Handler(BaseHTTPRequestHandler):
                         purpose=path.split("/")[-1]
                         limits.budget(db,purpose+"|"+ip,{"login":60,"register":12,"create":20}[purpose])
                         if purpose!="login": limits.verify_work(db,ip,purpose,payload.get("proof"))
-                if self.command == "POST":
+                if self.command == "POST" and path not in ("/api/login","/api/register"):
                     db.execute("BEGIN IMMEDIATE")
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
                 session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>?", (digest(session_id[1]),now().isoformat())).fetchone() if session_id else None
@@ -701,7 +708,10 @@ class Handler(BaseHTTPRequestHandler):
                         role,status,_,override=account_control(db,account,None)
                         stored=override or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else saved["password_hash"] if saved else None)
                         require_admin_password(db,"login:"+digest(username+"|"+ip),password,stored or DUMMY_HASH)
-                        if not account: raise Invalid("credentials")
+                        fresh=db.execute("SELECT password_hash FROM demo_accounts WHERE account=?", (account,)).fetchone()
+                        role,status,_,latest=account_control(db,account,None)
+                        latest=latest or (os.environ.get("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else fresh[0] if fresh else None)
+                        if not account or latest!=stored: raise Invalid("credentials")
                         if status!="active":
                             raise Invalid("account_pending" if status=="pending" else "account_disabled")
                     if session:
@@ -725,6 +735,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error":"denied"}, 403)
         except LookupError:
             self.send({"error":"missing"}, 404)
+        except sqlite3.OperationalError:
+            logging.exception("Database unavailable")
+            self.send({"error":"unavailable"},503)
+        except Exception:
+            logging.exception("Unexpected request failure")
+            self.send({"error":"internal"},500)
 
     def handle_api(self, db, payload, account):
         if not account:
@@ -977,4 +993,4 @@ if __name__ == "__main__":
         threading.Thread(target=mail_worker,daemon=True).start()
     port = int(os.environ.get("PORT", os.environ.get("OVR_PORT", "8765")))
     print(f"OVR demo: http://127.0.0.1:{port}", flush=True)
-    ThreadingHTTPServer((os.environ.get("OVR_HOST","127.0.0.1"),port),Handler).serve_forever()
+    service.Server((os.environ.get("OVR_HOST","127.0.0.1"),port),Handler).serve_forever()
