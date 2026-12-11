@@ -33,6 +33,8 @@ const errors = {
   password_policy:["اختر كلمة مرور من 8 خانات على الأقل، مختلفة عن كلمة المرور التجريبية.","Choose a password of at least 8 characters, different from the demo password."],
   username_taken:["اسم المستخدم مستخدم بالفعل.","That username is already taken."],
   credentials:["اسم المستخدم أو كلمة المرور غير صحيحة.","Incorrect username or password."],
+  save_mismatch:["تعذّر تأكيد التعديل. راجع القيم ثم أعد الحفظ.","Could not confirm the change. Review the values and save again."],
+  invalid_mobile:["أدخل رقم جوال يبدأ بـ 05 ويتكوّن من 10 أرقام. يجب أن تتنوع الأرقام الثمانية الأخيرة.","Enter a 10-digit mobile number starting with 05. The last eight digits cannot all be identical."],
   digits:["استخدم الأرقام الإنجليزية من 0 إلى 9 في الحقول الرقمية.","Use the digits 0–9 in numeric fields."],
   invalid:["راجع البيانات المدخلة.","Check the entered values."],required:["أكمل الحقول المطلوبة والملاحظات عند عدم الرضا.","Complete required fields and explain any dissatisfaction."],
   factors:["اختر ثلاثة عوامل مساهمة كحد أقصى.","Choose up to three contributing factors."],dates:["تحقق من تسلسل وقت الحدث والاكتشاف ومن أن الوقت ليس في المستقبل.","Check that discovery follows the event and is not in the future."],
@@ -206,8 +208,11 @@ function login() {
     } finally { submit.disabled=false; }
   });
 }
+function mobileAttributes(){
+  return 'dir="ltr" inputmode="numeric" autocomplete="tel-national" maxlength="10" pattern="05(?!([0-9])\\1{7}$)[0-9]{8}" title="'+esc(tr(errors.invalid_mobile))+'"';
+}
 function mobileField(profile={}) {
-  return '<label>'+t("رقم الجوال","Mobile number")+'<input name="mobile" dir="ltr" inputmode="numeric" autocomplete="tel" pattern="[0-9]{1,32}" maxlength="32" value="'+esc(profile.mobile||"")+'"></label>';
+  return '<label>'+t("رقم الجوال","Mobile number")+'<input name="mobile" '+mobileAttributes()+' value="'+esc(profile.mobile||"")+'"></label>';
 }
 function reporterContactFields(profile={}) {
   return mobileField(profile)+'<label>'+t("المسمّى الوظيفي","Job title")+'<input name="title" autocomplete="organization-title" maxlength="120" value="'+esc(profile.title||"")+'"></label>';
@@ -310,7 +315,9 @@ function departmentAdmin(){
       e.preventDefault();const submit=e.submitter;submit.disabled=true;
       try{
         await api("admin/departments",{action:remove?"remove":existing?"edit":"add",id,...Object.fromEntries(new FormData(e.target))});
-        schema=await api("schema");dialog.close();draw();notice(t("تم تحديث الأقسام.","Departments updated."));
+        schema=await api("schema");
+        if(existing && (remove?schema.departments.includes(id):names(id)[0]!==e.target.elements.ar.value.trim() || names(id)[1]!==e.target.elements.en.value.trim())) throw new Error("save_mismatch");
+        dialog.close();draw();notice(t("تم تحديث الأقسام.","Departments updated."));
       }catch(err){dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}finally{submit.disabled=false;}
     };
   }
@@ -400,7 +407,14 @@ async function administration() {
     list.insertAdjacentHTML("beforeend",pager.footer);pager.bind();
     for(const a of pager.items)on("account-"+a.username,"click",e=>{
       const dialog=directoryDialog(tr(a.names),e.currentTarget.closest(".admin-row").querySelector("template").innerHTML);
-      dialog.querySelector("form").addEventListener("submit",e=>saveAccount(e,dialog));
+      const form=dialog.querySelector("form");
+      const syncDepartment=()=>{
+        const department=form.elements.department;
+        department.required=form.elements.role.value!=="risk";
+      };
+      form.elements.role.onchange=syncDepartment;
+      syncDepartment();
+      form.addEventListener("submit",e=>saveAccount(e,dialog));
       dialog.querySelector("#delete-user").onclick=async ()=>{
         if(!confirm(t("حذف حساب ","Delete account ")+a.username+"؟"))return;
         try{await api("admin/accounts",{operation:"delete",username:a.username});data=await api("admin/accounts");dialog.close();draw();}
@@ -434,7 +448,7 @@ async function administration() {
   on("admin-add-user","click",()=>{
     const dialog=directoryDialog(t("إضافة مستخدم","Add user"),'<form class="admin-edit"><label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60"></label><label>'+t("اسم المستخدم (قبل @)","Username (before @)")+'<input name="username" dir="ltr" required maxlength="64"></label><label>'+t("نطاق البريد","Email domain")+'<select name="domain">'+schema.email_domains.map(d=>'<option value="'+esc(d)+'">@'+esc(d)+'</option>').join("")+'</select></label><label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],"reporter")+'</select></label><label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+departmentOptions(departments,(name,i)=>'<option value="'+i+'">'+esc(tr(name))+'</option>')+'</select></label>'+reporterContactFields()+'<label>'+t("كلمة المرور (١٢ خانة على الأقل)","Password (12 characters minimum)")+'<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><button>'+t("إنشاء الحساب","Create account")+'</button></form>');
     const form=dialog.querySelector("form");
-    function sync(){form.elements.department.disabled=form.elements.role.value==="risk";form.elements.department.required=!form.elements.department.disabled;}
+    function sync(){form.elements.department.required=form.elements.role.value!=="risk";}
     form.elements.role.onchange=sync;sync();
     form.onsubmit=async e=>{
       e.preventDefault();const values=Object.fromEntries(new FormData(form));const submit=form.querySelector("button");submit.disabled=true;
@@ -448,13 +462,17 @@ async function administration() {
     const form=e.target;
     const values=new FormData(form);
     const account=data.accounts.find(a=>a.username===form.dataset.username);
-    const role=values.get("role"),status=values.get("status"),department=values.get("department");
+    const role=values.get("role"),status=values.get("status");
+    const department=values.get("department")===""?null:Number(values.get("department"));
     if(!window.confirm(t("حفظ صلاحيات "+account.username+"؟ سيحتاج لتسجيل الدخول مجددًا.","Save permissions for "+account.username+"? They will need to sign in again."))) return;
     const save=form.querySelector("button");
     save.disabled=true;
     try {
-      await api("admin/accounts",{username:account.username,name:values.get("name"),role,status,department:department===""?null:Number(department),password:values.get("password")});
-      data=await api("admin/accounts");dialog.close();draw();
+      await api("admin/accounts",{username:account.username,name:values.get("name"),role,status,department,password:values.get("password")});
+      data=await api("admin/accounts");
+      const saved=data.accounts.find(entry=>entry.username===account.username);
+      if(!saved || saved.role!==role || saved.department!==department || saved.status!==status || tr(saved.names)!==values.get("name").trim()) throw new Error("save_mismatch");
+      dialog.close();draw();
       notice(t("تم حفظ الحساب.","Account saved."));
     } catch(err) {dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}
     finally{save.disabled=false;}
@@ -674,7 +692,7 @@ function fieldHTML(n,f,v) {
     control='<textarea'+attr+' aria-label="'+label+'" maxlength="6000">'+esc(v)+'</textarea>';
   } else {
     const type = f.kind==="digits" ? "text" : f.kind;
-    const extra = f.kind==="digits" ? ' dir="ltr" inputmode="numeric" pattern="[0-9]{1,32}" maxlength="32"' : ' maxlength="240"';
+    const extra = n===5 && f.key==="mobile" ? " "+mobileAttributes() : f.kind==="digits" ? ' dir="ltr" inputmode="numeric" pattern="[0-9]{1,32}" maxlength="32"' : ' maxlength="240"';
     control='<input'+attr+extra+' aria-label="'+label+'" type="'+type+'" value="'+esc(v)+'">';
   }
   if (f.kind==="date") {
