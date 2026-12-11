@@ -446,15 +446,15 @@ def view(row, s, role, timeline):
         visible["14"] = {k:v for k,v in visible["14"].items() if k in ("shared","satisfied","comments")}
     if role not in ("risk","admin") and "11" in visible:
         visible["11"] = {k:v for k,v in visible["11"].items() if k != "reply"}
-    if role == "owner" and "release" in timeline and s.get("11", {}).get("reply"):
+    if role == "owner" and row["stage"] in ("feedback", "closed") and s.get("11", {}).get("reply"):
         visible["11"] = {"reply":s["11"]["reply"]}
     if role in ("risk","admin") and "11" in visible:
-        checks = {"receipt":"received_24h", "response":"received_10d", "feedback":"sent_2d"}
+        checks = {"receipt":"received_24h", "response":"received_10d"}
         unit = {"closed":0 if row["stage"] == "closed" else 1, **visible["11"]}
         if row["stage"] == "closed":
             unit["closed"] = 0
         for key, record in deadlines(s,timeline).items():
-            if record["state"] in ("met","late","overdue") and row["stage"] != "returned":
+            if key in checks and record["state"] in ("met","late","overdue") and row["stage"] != "returned":
                 unit.setdefault(checks[key],0 if record["state"] == "met" else 1)
         if "review" in timeline and (score(s) or 0) > 6:
             unit.setdefault("received_10d",2)
@@ -920,11 +920,15 @@ class Handler(BaseHTTPRequestHandler):
         timeline[action] = at
         db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
         db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))
+        if stage != row["stage"] and stage in ("assessment","response","feedback","returned"):
+            enqueue_mail(db,identifier,s,timeline)
         return dict(ok=True)
 
 
 if __name__ == "__main__":
     init()
+    if mail_enabled():
+        threading.Thread(target=mail_worker,daemon=True).start()
     port = int(os.environ.get("PORT", os.environ.get("OVR_PORT", "8765")))
     print(f"OVR demo: http://127.0.0.1:{port}", flush=True)
     ThreadingHTTPServer((os.environ.get("OVR_HOST","127.0.0.1"),port),Handler).serve_forever()
