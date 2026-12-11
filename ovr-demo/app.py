@@ -1,3 +1,4 @@
+import ledger
 import service
 import logging
 import limits
@@ -77,6 +78,7 @@ USERNAME_PATTERN = r'[A-Za-z0-9]+(?:[._+-][A-Za-z0-9]+)*'
 def init():
     with closing(connect()) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
+        db.executescript(ledger.DDL)
         db.executescript("""
             CREATE TABLE IF NOT EXISTS rate_limits(scope TEXT PRIMARY KEY,uses INTEGER,expires INTEGER);
             CREATE INDEX IF NOT EXISTS rate_expiry ON rate_limits(expires);
@@ -715,6 +717,7 @@ class Handler(BaseHTTPRequestHandler):
                         if not account or latest!=stored: raise Invalid("credentials")
                         if status!="active":
                             raise Invalid("account_pending" if status=="pending" else "account_disabled")
+                    if self.path=="/api/login": ledger.append(db,account,role,"login.accepted")
                     if session:
                         db.execute("DELETE FROM sessions WHERE id=?", (digest(session_id[1]),))
                     value = secrets.token_hex(32) if account else ""
@@ -724,11 +727,16 @@ class Handler(BaseHTTPRequestHandler):
                     secure = "; Secure" if os.environ.get("OVR_PUBLIC") == "1" else ""
                     return self.send({"account":account}, cookie=f"ovr3={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={28800 if account else 0}{secure}")
                 result = self.handle_api(db, payload, account)
+                if self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags","/api/export-event","/api/profile/password") or self.path.startswith(("/api/admin/","/api/department/")):
+                    target=payload.get("id") if self.path in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags") else payload.get("username")
+                    ledger.append(db,account,account_control(db,account,None)[0],self.path+(("/"+str(payload.get("action"))) if self.path=="/api/action" else ""),target)
                 db.commit()
                 self.send(result)
         except limits.Throttled:
+            self.log_auth_failure(payload,"login.throttled")
             self.send({"error":"too_many_requests"},429)
         except Invalid as exc:
+            self.log_auth_failure(payload,"login.denied")
             self.send({"error":str(exc)}, 400)
         except (ValueError, TypeError):
             self.send({"error":"invalid"}, 400)
@@ -742,6 +750,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             logging.exception("Unexpected request failure")
             self.send({"error":"internal"},500)
+
+    def log_auth_failure(self,payload,event):
+        if self.path=="/api/login":
+            with closing(connect()) as db, db:
+                ledger.append(db,digest(str(payload.get("username","")).lower()),"unknown",event)
 
     def handle_api(self, db, payload, account):
         if not account:
@@ -849,6 +862,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "POST":
             raise LookupError()
         at = now().isoformat()
+        if self.path == "/api/export-event":
+            if account_role!="risk": raise PermissionError()
+            return dict(ok=True)
         if self.path == "/api/profile/password":
             if not registered or account_role == "admin":
                 raise PermissionError()

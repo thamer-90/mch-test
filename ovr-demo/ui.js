@@ -602,7 +602,7 @@ function reportRegister(){
     results.forEach((r,i)=>on("register-"+i,"click",()=>openReport(r.id)));
   };
   page.querySelector(".admin-filters").addEventListener("input",draw);
-  on("export-register","click",()=>downloadRegister([headers,...rows]));
+  on("export-register","click",async ()=>{await api("export-event",{});downloadRegister([headers,...rows]);});
   draw();
 }
 function overview() {
