@@ -162,7 +162,8 @@ function roleLabel() {
   if(role==="admin") return t("مسؤول النظام","System Administrator");
   if(role==="risk") return t("إدارة المخاطر","Risk Management");
   const department=tr(field(1,"reporting").choices[state.profile.department]);
-  return role==="manager"?t("رئيس قسم "+department,"Head of "+department):t("موظف قسم "+department,department+" employee");
+  const unit=department.replace(/\s*\(مدير النظام\)\s*$/,"").replace(/\s*\(System Admin\)\s*$/i,"");
+  return role==="manager"?t("رئيس "+unit,"Head of "+unit):t("موظف "+unit,unit+" employee");
 }
 function profile(account) {
   const name=tr(state.profile.names);
@@ -568,7 +569,7 @@ function overview() {
     button(t("＋ بلاغ جديد","＋ New report"),"inbox-new")+'</div></div>'+
     (!all && state.stats?'<div class="metrics">'+metrics.map(([label,value])=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>').join("")+'</div>':"")+
     '<div class="report-filters" role="group" aria-label="'+t("تصفية البلاغات","Filter reports")+'">'+groups.map(([key,label,items])=>
-      '<button type="button" id="filter-'+key+'" aria-pressed="'+(key===reportFilter)+'"><span>'+label+'</span><strong>'+items.length+'</strong></button>'
+      '<button type="button" id="filter-'+key+'" aria-pressed="'+(key===reportFilter)+'"><span>'+label+'</span><strong'+(key==="action" && items.length?' class="action-count"':"")+'>'+items.length+'</strong></button>'
     ).join("")+'</div>'+
     '<div class="inbox-head"><h2>'+ (all?t("قائمة البلاغات","Report list"):t("آخر ثلاثة بلاغات","Latest three reports"))+'</h2>'+(all?"":button(t("عرض كل البلاغات","View all reports"),"all-reports","outline"))+'</div>'+
     (all?'<div class="admin-filters"><label>'+t("بحث برقم البلاغ أو القسم","Search by number or department")+'<input id="inbox-query" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input id="inbox-from" type="date"></label><label>'+t("إلى","Through")+'<input id="inbox-to" type="date"></label></div><p id="inbox-count" role="status"></p>':"")+
@@ -807,6 +808,10 @@ function matrixHTML(i,l,showTable=false) {
 }
 function create() {
   const reporter=state.profile?.role==="reporter";
+  if(reporter && !schema.departments.includes(state.profile.department)){
+    document.querySelector("#page").innerHTML=heading(t("تحديث قسم الحساب","Update account department"),t("قسم حسابك السابق خارج القائمة المعتمدة. اطلب من مسؤول النظام تحديد قسمك الحالي لتقديم البلاغ.","Ask your administrator to assign your current approved department before submitting a report."));
+    return;
+  }
   document.querySelector("#page").innerHTML=heading(t("بلاغ حادثة أو واقعة","New occurrence report"),t("اكتب وصفًا موضوعيًا للواقعة. جميع التواريخ والأوقات بتوقيت الرياض.","Describe the occurrence objectively. Dates and times use Riyadh time."))+
     formHTML([3,2,1,4,6,5],{1:{reporting:reporter?state.profile.department:undefined},5:{anonymous:!reporter,name:state.profile?tr(state.profile.names):undefined,email:state.profile?.email,mobile:state.profile?.mobile,title:state.profile?.title}},t("إرسال البلاغ","Submit report"),false);
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
@@ -890,7 +895,7 @@ function workflow(r) {
   const index=order.indexOf(r.stage);
   const responsibleDepartment=r.sections["1"]?.[r.stage==="response"?"responding":"reporting"];
   const department=field(1,"reporting").choices[responsibleDepartment];
-  const departmentHead=department?esc(t("رئيس قسم ","Head of ")+tr(department)):t("رئيس القسم المعني","Responding department head");
+  const departmentHead=department?esc(t("رئيس ","Head of ")+tr(department)):t("رئيس القسم المعني","Responding department head");
   const next={
     intake:t("إدارة المخاطر","Risk Management"),
     assessment:departmentHead, review:t("إدارة المخاطر","Risk Management"),
