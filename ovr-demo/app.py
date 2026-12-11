@@ -1183,9 +1183,14 @@ class Handler(BaseHTTPRequestHandler):
             for n in fields:
                 if action == "review" and n == 12 and "12" in s and payload.get("edit_matrix") is not True:
                     continue
-                section = validate(n,payload,s)
-                if action=="close":
-                    section=closure(section,s)
+                if action=="close" and n==11:
+                    updates=payload.get("11")
+                    if not isinstance(updates,dict): raise Invalid("required")
+                    if any(s.get(k,{}).get("satisfied")==1 for k in ("14","15")) and not updates.get("notes"):
+                        raise Invalid("required")
+                    section=closure(validate(11,{"11":{**s.get("11",{}),**updates}},s),s)
+                else:
+                    section=validate(n,payload,s)
                 if n == 11:
                     section["closed"] = 0 if action == "close" else 1
                 s[str(n)] = section

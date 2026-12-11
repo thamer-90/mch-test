@@ -50,12 +50,14 @@ def test_hospital_workflow(portal,monkeypatch):
         data=dict(action=action,id=rid)
         for n in app.CURRENT_ACTIONS[action][2]:
             data[str(n)]={f["key"]:{"select":0,"multi":[0],"date":dt[:10],"digits":"123"}.get(f["kind"],"feedback") for f in app.SECTIONS[n]["fields"] if f["required"]}
+        if action=="review":data["11"]["reply"]="For the reporter"
         if action=="assess":data["7"]["harm"]=1
         if action=="reporter-feedback":data["14"]["satisfied"]=1
         if action=="close":
             api(c,"action",data,400);data["11"]["notes"]="review complete"
         api(c,"action",data)
     assert api(actors["risk"],"report",dict(id=rid))["sections"]["11"]["notes"]=="review complete"
+    assert api(emp,"report",dict(id=rid))["sections"]["11"]["reply"]=="For the reporter"
     body["5"]["anonymous"]=True
     guest=client();ref=api(guest,"create",body)
     assert api(guest,"report",ref)["sections"]=={}
