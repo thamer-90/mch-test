@@ -8,7 +8,8 @@ import json
 import os
 import re
 import secrets
-import sqlite3
+import sqlcipher3 as sqlite3
+import storage
 import smtplib
 import ssl
 import threading
@@ -65,7 +66,7 @@ def now():
 
 
 def connect():
-    db = sqlite3.connect(DB, timeout=10)
+    db = storage.connect(DB)
     db.execute("PRAGMA busy_timeout=5000")
     db.row_factory = sqlite3.Row
     return db
