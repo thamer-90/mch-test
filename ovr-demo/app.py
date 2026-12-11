@@ -1,3 +1,5 @@
+import listing
+from urllib.parse import urlsplit,parse_qs
 import identity
 import ledger
 import service
@@ -118,6 +120,8 @@ def init():
                 id TEXT PRIMARY KEY, owner TEXT, token TEXT, sections TEXT NOT NULL,
                 stage TEXT NOT NULL, timeline TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS reports_owner ON reports(owner);
+            CREATE INDEX IF NOT EXISTS reports_stage ON reports(stage);
             CREATE TABLE IF NOT EXISTS staff_accounts (
                 username TEXT PRIMARY KEY, account TEXT UNIQUE NOT NULL,
                 display_name TEXT NOT NULL, department INTEGER NOT NULL
@@ -644,6 +648,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        path=urlsplit(self.path)
+        self.query=parse_qs(path.query)
+        self.path=path.path
         if self.path == "/healthz":
             return self.send({"status":"ok"})
         if self.path in STATIC:
@@ -882,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
                            title=registered["job_title"] if registered else None,
                            can_edit_contact=registered is not None)
         if self.command == "GET" and self.path == "/api/state":
-            rows = db.execute("SELECT * FROM reports ORDER BY rowid DESC").fetchall() if account and not needs_setup else []
+            rows,cursor = listing.page(db,account_role,account,department,getattr(self,"query",{})) if account and not needs_setup else ([],None)
             reports = []
             for row in rows:
                 if account_role=="admin":
@@ -892,21 +899,23 @@ class Handler(BaseHTTPRequestHandler):
                 s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
                 role = access(row,s,account,None,account_role,department)
                 if role:
-                    reports.append(view(row,s,role,timeline))
+                    summary=view(row,s,role,timeline)
+                    reports.append({k:summary[k] for k in ("id","stage","created","closed_at","actions","deadlines","score")})
+                    reports[-1].update(reporting=s["1"]["reporting"],categories=s.get("10",{}).get("category",[]) if role=="risk" else [])
             stats = None
             if account_role == "risk":
                 flagged_ids = {item[0] for item in db.execute("SELECT report FROM report_flags")}
                 for report in reports:
                     report["flagged"] = report["id"] in flagged_ids
-                stats = dict(depts=Counter(r["sections"]["1"]["reporting"] for r in reports),
-                             categories=Counter(c for r in reports for c in r["sections"].get("10",{}).get("category",[])))
+                stats = dict(depts=Counter(r["reporting"] for r in reports),
+                             categories=Counter(c for r in reports for c in r["categories"]))
             pending = []
             if account_role in ("manager","admin") and not needs_setup:
                 pending = [dict(item) for item in db.execute(
                     "SELECT d.username,d.display_name,d.email,d.mobile,d.job_title,c.department,c.role FROM staff_accounts d JOIN account_controls c ON c.account=d.account "
                     "WHERE c.role IN ('reporter','manager','risk') AND c.status='pending' AND NOT EXISTS(SELECT 1 FROM email_checks v WHERE v.account=c.account) AND (?='admin' OR (c.role='reporter' AND c.department=?)) ORDER BY d.display_name", (account_role,department)
                 )]
-            return dict(account=account,profile=profile,reports=reports,stats=stats,pending_accounts=pending)
+            return dict(account=account,profile=profile,reports=reports,next_cursor=cursor,stats=stats,pending_accounts=pending)
         if self.command != "POST":
             raise LookupError()
         at = now().isoformat()

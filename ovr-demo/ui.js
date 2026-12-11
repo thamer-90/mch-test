@@ -550,7 +550,20 @@ function register() {
     } finally { submit.disabled=false; }
   });
 }
-async function refresh() { state = await api("state"); schema = await api("schema"); render(); }
+async function loadSummaries(){
+  const first=await api("state");
+  let cursor=first.next_cursor;
+  while(cursor){
+    const batch=await api("state?before="+encodeURIComponent(cursor));
+    first.reports.push(...batch.reports);
+    if(first.stats && batch.stats){
+      for(const kind of ["depts","categories"]) for(const [key,value] of Object.entries(batch.stats[kind])) first.stats[kind][key]=(first.stats[kind][key]||0)+value;
+    }
+    cursor=batch.next_cursor;
+  }
+  return first;
+}
+async function refresh() { state = await loadSummaries(); schema = await api("schema"); render(); }
 function scoreInfo(score) {
   if (!score) return ["", ""];
   if (score <= 3) return ["low",t("منخفض","Low")];
@@ -611,7 +624,7 @@ function reportRegister(){
       const day=date(r.created);
       return r.id.toLowerCase().includes(val("find-report").trim().toLowerCase()) && (!val("stage-filter")||r.stage===val("stage-filter")) && (!val("from-date")||day>=val("from-date")) && (!val("to-date")||day<=val("to-date"));
     });
-    rows=results.map(r=>[r.id,tr(field(1,"reporting").choices[r.sections[1].reporting]),r.score?scoreInfo(r.score)[1]+" ("+r.score+")":t("لم يُقيّم","Not assessed"),tr(stages[r.stage]),date(r.created),date(r.closed_at)]);
+    rows=results.map(r=>[r.id,tr(field(1,"reporting").choices[r.reporting]),r.score?scoreInfo(r.score)[1]+" ("+r.score+")":t("لم يُقيّم","Not assessed"),tr(stages[r.stage]),date(r.created),date(r.closed_at)]);
     page.querySelector("#register-table").innerHTML='<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+rows.map((row,i)=>'<tr>'+row.map((value,k)=>'<td>'+(k===0?button(esc(value),"register-"+i,"outline"):esc(value))+'</td>').join("")+'</tr>').join("")+'</tbody></table>'+(!rows.length?t("لا توجد نتائج","No results"):"");
     results.forEach((r,i)=>on("register-"+i,"click",()=>openReport(r.id)));
   };
@@ -655,7 +668,7 @@ function overview() {
     '<div class="inbox-head"><h2>'+ (all?t("قائمة البلاغات","Report list"):t("آخر ثلاثة بلاغات","Latest three reports"))+'</h2>'+(all?"":button(t("عرض كل البلاغات","View all reports"),"all-reports","outline"))+'</div>'+
     (all?'<div class="admin-filters"><label>'+t("بحث برقم البلاغ أو القسم","Search by number or department")+'<input id="inbox-query" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input id="inbox-from" type="date"></label><label>'+t("إلى","Through")+'<input id="inbox-to" type="date"></label></div><p id="inbox-count" role="status"></p>':"")+
     (visible.length ? visible.map((r,i)=>'<button class="report-row" id="report-'+i+'"><span class="row-title"><b dir="ltr">'+esc(r.id)+
-      '</b><small>'+esc(tr(depts[r.sections["1"].reporting]))+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
+      '</b><small>'+esc(tr(depts[r.reporting]))+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
       tr(stages[r.stage])+'</span>'+(needsAction(r)?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
       (flagged.includes(r)?'<span class="pill extreme">'+t("تجاوز المهلة","Overdue")+'</span>':"")+'</span><span class="row-arrow" aria-hidden="true">›</span></button>').join("") :
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
@@ -668,7 +681,7 @@ function overview() {
     let matches=0;
     visible.forEach((r,i)=>{
       const day=new Date(Date.parse(r.created)+10800000).toISOString().slice(0,10);
-      const show=[r.id,...depts[r.sections[1].reporting]].some(v=>v.toLowerCase().includes(query))&&(!from||day>=from)&&(!to||day<=to);
+      const show=[r.id,...depts[r.reporting]].some(v=>v.toLowerCase().includes(query))&&(!from||day>=from)&&(!to||day<=to);
       document.getElementById("report-"+i).hidden=!show;
       if(show) matches++;
     });
@@ -1036,7 +1049,7 @@ function detail() {
   on("print","click",()=>window.print());
   const save=async (action,data={})=>{
     await api("action",{...tracking,action,...data});
-    state=await api("state"); await openReport(tracking.id,tracking.token);
+    state=await loadSummaries(); await openReport(tracking.id,tracking.token);
     notice(t("تم حفظ الإجراء.","Action saved."));
   };
   on("manage-flag","click",()=>{
@@ -1087,7 +1100,7 @@ function detail() {
           confirm.hidden=true;
           dismiss.textContent=t("تم","Done");
           message.textContent=action==="route"?t("تمت إحالة البلاغ لرئيس القسم.","Report referred to the department head."):t("تم تنفيذ الإجراء.","Action completed.");
-          state=await api("state");await openReport(r.id,tracking.token);
+          state=await loadSummaries();await openReport(r.id,tracking.token);
         } catch(err){
           message.textContent=done?t("تم حفظ الإجراء. حدّث الصفحة لعرض الحالة الجديدة.","Action saved. Refresh to see the new status."):tr(errors[err.message]||errors.network);
         } finally {
