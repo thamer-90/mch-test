@@ -23,3 +23,12 @@ def test_attempts_are_scoped_and_uniform():
     for target in (row,None):
         with pytest.raises(LookupError):t.check_attempt(db,"ovr","other","wrong",target,1)
     t.check_attempt(db,"ovr","owner",key,row,1)
+
+def test_valid_long_key_from_shared_ip():
+    db=sqlite3.connect(":memory:");db.execute("create table tracking_attempts(report_id primary key,failures,retry_after)")
+    key=t.create_tracking_key();row={"token":t.encode(key)}
+    with pytest.raises(LookupError):t.check_attempt(db,"r","shared","bad",row,1,False)
+    t.check_attempt(db,"r","shared",key,row,1,True)
+    legacy="opaque_history_key"
+    old=hashlib.sha256(legacy.encode()).hexdigest()
+    assert t.matches_tracking_key(t.wrap_digest(old),legacy)

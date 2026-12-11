@@ -33,23 +33,27 @@ def encode(key):
 
 def matches_tracking_key(stored, provided):
     value = canonical(provided)
-    if not stored or value is None:
-        return False
-    digest = hashlib.sha256(value.encode()).hexdigest()
+    if not stored or not isinstance(provided,str) or not 1<=len(provided)<=128: return False
+    # Some pre-format versions stored a digest of an opaque token verbatim.
+    digest = hashlib.sha256((value or provided).encode()).hexdigest()
     if stored.startswith("v2:"):
-        return secrets.compare_digest(stored, wrap_digest(digest, stored.split(":")[1]))
+        salt=stored.split(":")[1]
+        if secrets.compare_digest(stored, wrap_digest(digest,salt)): return True
+        return bool(value and value!=provided and secrets.compare_digest(stored,wrap_digest(hashlib.sha256(provided.encode()).hexdigest(),salt)))
     # Early installations also issued unformatted bearer tokens.
     return secrets.compare_digest(stored, digest) or secrets.compare_digest(
         stored, hashlib.sha256(provided.encode()).hexdigest())
 
 
-def check_attempt(db, identifier, ip, token, row, timestamp):
+def check_attempt(db, identifier, ip, token, row, timestamp, verified=None):
     scope = hashlib.sha256((ip+"|"+identifier).encode()).hexdigest()
     entry = db.execute("SELECT failures,retry_after FROM tracking_attempts WHERE report_id=?", (scope,)).fetchone()
     stored = row["token"] if row else None
-    if entry and float(entry[1]) > timestamp:
+    long_key=canonical(token)
+    strict=not long_key or len(long_key)!=19
+    if entry and float(entry[1]) > timestamp and (strict or not verified):
         raise LookupError()
-    if matches_tracking_key(stored, token):
+    if verified if verified is not None else matches_tracking_key(stored, token):
         db.execute("DELETE FROM tracking_attempts WHERE report_id=?", (scope,))
         return
     failures = min(12,entry[0]+1) if entry and float(entry[1])+3600 > timestamp else 1

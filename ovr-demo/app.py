@@ -218,6 +218,13 @@ def verify_password(password, stored):
     return secrets.compare_digest(password_hash(password, salt), expected)
 
 
+class LocalPasswords:
+    verify=staticmethod(verify_password)
+
+
+PASSWORD_PROVIDER: identity.IdentityProvider=LocalPasswords()
+
+
 def active_departments(db):
     return [row[0] for row in db.execute("SELECT id FROM departments WHERE active=1 ORDER BY position,id")]
 
@@ -248,7 +255,42 @@ def password_policy(value,user,email,current_hash=None):
         raise Invalid("password_policy")
 
 
-def manage_accounts(db, method, payload, actor, at):
+class PasswordChange:
+    """Compute expensive checks before locking; bind results to the observed credential."""
+    def __init__(self, current_hash, current, replacement):
+        self.snapshot=current_hash
+        self.confirmed=isinstance(current,str) and len(current)<=128 and verify_password(current,current_hash)
+        self.reused=bool(current_hash and verify_password(replacement,current_hash))
+        self.replacement=stored_password(replacement)
+
+    def check(self, current_hash):
+        if self.snapshot!=current_hash: raise Invalid("credentials")
+        if self.reused: raise Invalid("password_policy")
+        return self.replacement
+
+
+def prepare_change(db,path,payload,session_id,cutoff):
+    if path not in ("/api/profile/password","/api/admin/password","/api/admin/accounts") or not session_id:
+        return None
+    replacement=payload.get("password")
+    if not isinstance(replacement,str) or not 8<=len(replacement)<=128: return None
+    session=db.execute("SELECT account FROM sessions WHERE id=? AND expires>? AND last_seen>=?",(digest(session_id[1]),now().isoformat(),cutoff)).fetchone()
+    if not session: return None
+    account=session[0]
+    if path.startswith("/api/admin/") and account!=ADMIN_ACCOUNT: return None
+    if path=="/api/admin/accounts":
+        username=payload.get("username")
+        if not isinstance(username,str): return None
+        row=db.execute("SELECT account,password_hash FROM staff_accounts WHERE username=?",(username,)).fetchone()
+        if row: account=row[0]
+        else: return PasswordChange(None,None,replacement)
+    else:
+        row=db.execute("SELECT account,password_hash FROM staff_accounts WHERE account=?",(account,)).fetchone()
+    old=account_control(db,account,None)[3] or (os.getenv("OVR_ADMIN_HASH") if account==ADMIN_ACCOUNT else row[1] if row else None)
+    return PasswordChange(old,payload.get("current"),replacement)
+
+
+def manage_accounts(db, method, payload, actor, at, change=None):
     if method == "GET":
         accounts = [(ADMIN_USERNAME,ADMIN_ACCOUNT,ACCOUNT_NAMES[ADMIN_ACCOUNT],None,None,True)]
         accounts.extend((r["username"],r["account"],[r["display_name"]]*2,r["email"],r["department"],True)
@@ -276,7 +318,7 @@ def manage_accounts(db, method, payload, actor, at):
         mobile,title=reporter_contact(payload)
         target="staff-"+secrets.token_hex(16)
         db.execute("INSERT INTO staff_accounts(username,account,display_name,department,email,mobile,job_title,password_hash) VALUES (?,?,?,?,?,?,?,?)",
-                   (username,target,name.strip(),-1,username+"@"+domain,mobile,title,stored_password(password)))
+                   (username,target,name.strip(),-1,username+"@"+domain,mobile,title,change.check(None)))
         registered=db.execute("SELECT * FROM staff_accounts WHERE account=?",(target,)).fetchone()
     elif operation not in ("edit","delete"):
         raise Invalid("invalid")
@@ -306,7 +348,8 @@ def manage_accounts(db, method, payload, actor, at):
         raise Invalid("invalid")
     password = payload.get("password", "")
     if password and operation!="create":
-        password_policy(password,username,registered["email"],override or registered["password_hash"])
+        password_policy(password,username,registered["email"])
+        change.check(override or registered["password_hash"])
     if status=="active" and db.execute("SELECT 1 FROM email_checks WHERE account=?",(target,)).fetchone():
         raise Invalid("email_unverified")
     name=payload.get("name",registered["display_name"])
@@ -314,7 +357,7 @@ def manage_accounts(db, method, payload, actor, at):
         raise Invalid("invalid")
     db.execute("UPDATE staff_accounts SET display_name=?,department=? WHERE account=?",(name.strip(),department if department is not None else -1,target))
     db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
-               (target,role,status,department,stored_password(password) if password and operation!="create" else override))
+               (target,role,status,department,change.replacement if password and operation!="create" else override))
     db.execute("DELETE FROM sessions WHERE account=?", (target,))
     db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                (actor,username,role,status,department,bool(password),at))
@@ -417,10 +460,10 @@ def deadlines(s, timeline):
     return out
 
 
-def access(row, s, account, token, role, department):
+def access(row, s, account, token, role, department, verified=False):
     if role == "admin":
         return None
-    if matches_tracking_key(row["token"], token):
+    if verified or matches_tracking_key(row["token"], token):
         return "owner"
     if account and row["owner"] == account:
         return "owner"
@@ -486,13 +529,13 @@ def view(row, s, role, timeline):
     if role == "owner" and row["stage"] in ("feedback", "closed") and s.get("11", {}).get("reply"):
         visible["11"] = {"reply":s["11"]["reply"]}
     if role == "risk" and "11" in visible:
-        checks = {"receipt":"received_24h", "response":"received_10d"}
+        checks = {"receipt":"received_24h", "response":"received_10d", "feedback":"sent_2d"}
         unit = {"closed":0 if row["stage"] == "closed" else 1, **visible["11"]}
         if row["stage"] == "closed":
             unit["closed"] = 0
         for key, record in deadlines(s,timeline).items():
             if key in checks and record["state"] in ("met","late","overdue") and row["stage"] != "returned":
-                unit.setdefault(checks[key],0 if record["state"] == "met" else 1)
+                unit[checks[key]]=0 if record["state"] == "met" else 1
         if "review" in timeline and (score(s) or 0) > 6:
             unit.setdefault("received_10d",2)
         visible["11"] = unit
@@ -615,9 +658,9 @@ def require_admin_password(db,scope,password,stored):
     limit = db.execute("SELECT failures,until_at FROM auth_limits WHERE scope=?", (scope,)).fetchone()
     active = limit and limit["until_at"] > current
     if active:
-        logging.warning("Authentication temporarily delayed")
+        logging.warning("Authentication temporarily delayed scope=%s",scope)
         raise LoginThrottled()
-    if not isinstance(password,str) or len(password)>128 or not verify_password(password,stored):
+    if not isinstance(password,str) or len(password)>128 or not PASSWORD_PROVIDER.verify(password,stored):
         failures=min(9,limit["failures"]+1) if limit and limit["until_at"]+900>current else 1
         db.execute("INSERT OR REPLACE INTO auth_limits VALUES (?,?,?)",
                    (scope,failures,current+min(300,2**(failures-1))))
@@ -695,15 +738,22 @@ class Handler(BaseHTTPRequestHandler):
                         purpose=path.split("/")[-1]
                         limits.budget(db,purpose+"|"+ip,{"login":60,"register":12,"create":20}[purpose])
                         if purpose!="login": limits.verify_work(db,ip,purpose,payload.get("proof"))
-                if self.command == "POST" and path not in ("/api/login","/api/register"):
-                    db.execute("BEGIN IMMEDIATE")
                 session_id = re.search(r"(?:^|;\s*)ovr3=([a-f0-9]{64})(?:;|$)", self.headers.get("Cookie",""))
                 cutoff=time.time()-max(1,int(os.getenv("OVR_IDLE_MINUTES","30")))*60
+                self.tracking_snapshot=None
+                self.tracking_valid=False
+                if path in ("/api/report","/api/action") and isinstance(payload.get("token"),str) and isinstance(payload.get("id"),str):
+                    item=db.execute("SELECT token FROM reports WHERE id=?",(payload["id"],)).fetchone()
+                    self.tracking_snapshot=item[0] if item else None
+                    self.tracking_valid=matches_tracking_key(self.tracking_snapshot,payload["token"])
+                self.password_change=prepare_change(db,path,payload,session_id,cutoff) if self.command=="POST" else None
+                if self.command == "POST" and path not in ("/api/login","/api/register"):
+                    db.execute("BEGIN IMMEDIATE")
                 if self.command=="POST" and path not in ("/api/login","/api/register"):
                     db.execute("DELETE FROM sessions WHERE expires<=? OR last_seen<?",(now().isoformat(),cutoff))
                 session = db.execute("SELECT account FROM sessions WHERE id=? AND expires>? AND last_seen>=?", (digest(session_id[1]),now().isoformat(),cutoff)).fetchone() if session_id else None
                 account = session["account"] if session else None
-                if session and path not in ("/api/login","/api/register"):
+                if session and self.headers.get("X-OVR-Passive")!="1" and path not in ("/api/login","/api/register"):
                     db.execute("UPDATE sessions SET last_seen=? WHERE id=?",(time.time(),digest(session_id[1])))
                 if account and account!=ADMIN_ACCOUNT and not db.execute("SELECT 1 FROM staff_accounts d JOIN account_controls c ON c.account=d.account WHERE d.account=? AND d.account LIKE 'staff-%' AND c.status='active'",(account,)).fetchone():
                     account=None
@@ -737,7 +787,8 @@ class Handler(BaseHTTPRequestHandler):
                             account = "staff-" + secrets.token_hex(12)
                             stored = stored_password(password)
                             mobile, title = reporter_contact(payload)
-                            if existing: return self.send({"pending":True})
+                            db.execute("BEGIN IMMEDIATE")
+                            if existing or db.execute("SELECT 1 FROM staff_accounts WHERE username=?",(username,)).fetchone(): return self.send({"pending":True})
                             db.execute("INSERT INTO staff_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
                                        (username,account,name.strip(),department if department is not None else -1,username+"@"+domain,stored,mobile,title))
                             db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,role,"pending",department,None))
@@ -854,10 +905,11 @@ class Handler(BaseHTTPRequestHandler):
             current, new = payload.get("current"), payload.get("password")
             _,_,_,override = account_control(db,account,department)
             stored = override or (os.environ.get("OVR_ADMIN_HASH") if account == ADMIN_ACCOUNT else registered["password_hash"] if registered else None)
-            require_admin_password(db,"password-change",current,stored)
-            password_policy(new,ADMIN_USERNAME,None,stored)
+            password_policy(new,ADMIN_USERNAME,None)
+            if not self.password_change or not self.password_change.confirmed: raise Invalid("credentials")
+            replacement=self.password_change.check(stored)
             db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
-                       (account,"admin","active",None,stored_password(new)))
+                       (account,"admin","active",None,replacement))
             db.execute("DELETE FROM sessions WHERE account=?", (account,))
             db.execute("INSERT INTO account_audit (actor,target,role,status,department,password_reset,at) VALUES (?,?,?,?,?,?,?)",
                        (account,ADMIN_USERNAME if account == ADMIN_ACCOUNT else registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account),"admin","active",None,1,now().isoformat()))
@@ -886,7 +938,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/admin/accounts":
             if account_role != "admin":
                 raise PermissionError()
-            return manage_accounts(db,self.command,payload,account,now().isoformat())
+            return manage_accounts(db,self.command,payload,account,now().isoformat(),getattr(self,"password_change",None))
         profile = None
         if account:
             username = registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account)
@@ -934,10 +986,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise PermissionError()
             current, new = payload.get("current"), payload.get("password")
             stored = account_password or registered["password_hash"]
-            if not isinstance(current,str) or len(current)>128 or not verify_password(current,stored):
+            password_policy(new,registered["username"],registered["email"])
+            if not self.password_change or not self.password_change.confirmed:
                 raise Invalid("credentials")
-            password_policy(new,registered["username"],registered["email"],stored)
-            db.execute("UPDATE staff_accounts SET password_hash=? WHERE account=?", (stored_password(new),account))
+            replacement=self.password_change.check(stored)
+            db.execute("UPDATE staff_accounts SET password_hash=? WHERE account=?", (replacement,account))
             db.execute("UPDATE account_controls SET password_hash=NULL WHERE account=?", (account,))
             db.execute("DELETE FROM sessions WHERE account=?", (account,))
             return dict(success=True)
@@ -977,11 +1030,11 @@ class Handler(BaseHTTPRequestHandler):
             raise Invalid("invalid")
         row = db.execute("SELECT * FROM reports WHERE id=?", (identifier,)).fetchone()
         if token:
-            check_attempt(db,identifier,limits.client_ip(self),token,row,time.time())
+            check_attempt(db,identifier,limits.client_ip(self),token,row,time.time(),bool(row and self.tracking_snapshot==row["token"] and self.tracking_valid))
         if not row:
             raise LookupError()
         s, timeline = json.loads(row["sections"]), json.loads(row["timeline"])
-        role = access(row,s,account,token,account_role,department)
+        role = access(row,s,account,None,account_role,department,verified=bool(token))
         if not role:
             raise LookupError()
         if self.path == "/api/owner-flags":

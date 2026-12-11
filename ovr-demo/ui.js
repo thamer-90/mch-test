@@ -43,6 +43,8 @@ const errors = {
   missing:["تعذّر العثور على البلاغ بهذا الرقم والمفتاح.","No report matches this reference and key."],
   network:["تعذّر الاتصال بالنظام.","Could not reach the system."]
 };
+let lastInteraction=Date.now();
+for(const event of ["pointerdown","keydown"])document.addEventListener(event,()=>{lastInteraction=Date.now();},{passive:true});
 async function api(path, data) {
   if(path==="register" || (path==="create" && data?.[5]?.anonymous)){
     const work=await api("work/"+path);
@@ -57,6 +59,7 @@ async function api(path, data) {
     }
   }
   const options = data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)};
+  if(Date.now()-lastInteraction>20000 && data===undefined)options.headers={"X-OVR-Passive":"1"};
   let response;
   try { response = await fetch("/api/" + path, options); }
   catch { throw new Error("network"); }
@@ -762,7 +765,7 @@ function filters() {
 }
 function formHTML(numbers, values, label, numbered=true) {
   return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend>'+(numbered?'<b>'+n+'</b> ':"")+tr(schema.sections[n].label)+'</legend><div class="fields">'+
-    (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
+    (n===5?'<p class="wide muted">'+t("عند اختيار إخفاء الهوية، تُحجب بيانات تواصلك عن الأقسام. تستطيع إدارة المخاطر إظهارها عند مراجعة البلاغ أو الحاجة إلى التواصل معك.","If you hide your identity, departments cannot see your contact details. Risk Management can reveal them when reviewing your report or contacting you.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
     (n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
     (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
