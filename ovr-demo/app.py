@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from schema import DEPTS, APPROVED_DEPARTMENTS, DEPARTMENT_CODES, SECTIONS
+from schema import MCH_DIRECTORY, DEPTS, APPROVED_DEPARTMENTS, DEPARTMENT_CODES, SECTIONS
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("OVR_DB", ROOT / "ovr-demo.sqlite3"))
@@ -189,6 +189,23 @@ def init():
         db.executemany("INSERT OR IGNORE INTO departments VALUES (?,?,?,?,?)",
                        [(i,labels[0],labels[1],int(i in APPROVED_DEPARTMENTS),
                          APPROVED_DEPARTMENTS.index(i) if i in APPROVED_DEPARTMENTS else i+1000) for i,labels in enumerate(DEPTS)])
+        db.execute("CREATE TABLE IF NOT EXISTS directory_migrations (version TEXT PRIMARY KEY)")
+        version = "mch-2026-12-11"
+        if not db.execute("SELECT 1 FROM directory_migrations WHERE version=?", (version,)).fetchone():
+            previous = db.execute("SELECT * FROM departments ORDER BY active DESC,id").fetchall()
+            db.execute("UPDATE departments SET active=0")
+            for position,(code,ar,en) in enumerate(MCH_DIRECTORY):
+                match = next((r for r in previous if r["ar"].strip()==ar and r["en"].strip()==en),None)
+                if code:
+                    index = DEPARTMENT_CODES.index(code)
+                    builtin = next(r for r in previous if r["id"]==index)
+                    if (builtin["ar"],builtin["en"]) == tuple(DEPTS[index]) or (builtin["ar"],builtin["en"]) == (ar,en):
+                        match = builtin
+                if match is None:
+                    db.execute("INSERT INTO departments(ar,en,active,position) VALUES (?,?,1,?)",(ar,en,position))
+                else:
+                    db.execute("UPDATE departments SET ar=?,en=?,active=1,position=? WHERE id=?",(ar,en,position,match["id"]))
+            db.execute("INSERT INTO directory_migrations VALUES (?)",(version,))
         columns = {row["name"] for row in db.execute("PRAGMA table_info(demo_accounts)")}
         for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
