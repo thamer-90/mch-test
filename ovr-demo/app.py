@@ -415,7 +415,7 @@ def deadlines(s, timeline):
         result["feedback"] = due
     out = {}
     for key, due in result.items():
-        action = {"receipt":"receive", "response":"respond", "feedback":"release" if "release" in timeline else "respond"}[key]
+        action = {"receipt":"receive", "response":"respond", "feedback":"release" if "release" in timeline else os.getenv("OVR_FEEDBACK_EVENT","feedback_sent")}[key]
         if action in timeline:
             state = "met" if datetime.fromisoformat(timeline[action]) <= due else "late"
         else:
@@ -594,6 +594,8 @@ def process_mail():
     if address:
         deliver_mail(address)
     with closing(connect()) as db, db:
+        if address and job["stage"]=="feedback" and job["account"]==row["owner"]:
+            db.execute("UPDATE reports SET timeline=json_set(timeline,'$.feedback_sent',?) WHERE id=? AND json_extract(timeline,'$.feedback_sent') IS NULL",(now().isoformat(),job["report"]))
         db.execute("DELETE FROM mail_queue WHERE rowid=? AND attempts=?",(job["rowid"],job["attempts"]+1))
     return True
 
@@ -992,6 +994,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise PermissionError()
             return s["5"]
         if self.path == "/api/report":
+            if role=="owner" and row["stage"] in ("feedback","closed") and "feedback_sent" not in timeline:
+                timeline["feedback_sent"]=timeline.get("reporter-feedback",at)
+                db.execute("UPDATE reports SET timeline=? WHERE id=?",(json.dumps(timeline),identifier))
             result = view(row,s,role,timeline)
             if account is None:
                 result["sections"] = {n:unit for n,unit in result["sections"].items() if n in ("11","13","14","16")}
