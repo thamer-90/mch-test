@@ -749,7 +749,7 @@ function filters() {
 }
 function formHTML(numbers, values, label, numbered=true) {
   return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend>'+(numbered?'<b>'+n+'</b> ':"")+tr(schema.sections[n].label)+'</legend><div class="fields">'+
-    (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.filter(f=>n!==7 || f.key!=="harm").map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
+    (n===5?'<p class="wide muted">'+t("بيانات المُبلّغ متاحة لإدارة المخاطر فقط، حتى عند الإبلاغ دون كشف الهوية.","Reporter details are visible only to Risk Management, including anonymous reports.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
     (n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
     (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
@@ -778,6 +778,8 @@ function configureForm(submit) {
       show(wrap(2,"employee_number"),personType==="2");
       for (const key of ["name","dob","gender"]) show(wrap(2,key),personType!=="");
     }
+    show(wrap(7,"harm"),val(7,"injury")?.value==="0");
+    if(val(7,"harm"))val(7,"harm").required=val(7,"injury")?.value==="0";
     show(wrap(7,"injury_types"),val(7,"injury")?.value==="0");
     show(wrap(11,"closed"),false);
     show(wrap(7,"med_code"),val(7,"medication")?.checked);

@@ -351,7 +351,7 @@ def validate(number, payload, sections, departments=None):
             continue
         if number == 2 and key == "employee_number" and raw.get("setting") != 2:
             continue
-        if number == 7 and key == "harm":
+        if number == 7 and key == "harm" and raw.get("injury") != 0:
             continue
         if number == 7 and key == "injury_types" and raw.get("injury") != 0:
             continue
@@ -363,7 +363,7 @@ def validate(number, payload, sections, departments=None):
         if kind == "check":
             result[key] = value is True
         elif value in (None, "", []):
-            if field["required"]:
+            if field["required"] or (number==7 and key=="harm" and raw.get("injury")==0):
                 raise Invalid("required")
         elif kind in ("select", "multi"):
             values = value if kind == "multi" else [value]

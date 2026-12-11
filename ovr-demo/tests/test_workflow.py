@@ -15,3 +15,8 @@ def test_closure():
     assert app.closure({"notes":"reviewed"},{"14":{"satisfied":1}})["notes"]=="reviewed"
     with pytest.raises(app.Invalid):app.closure({},{"15":{"satisfied":1}})
 
+def test_harm():
+    def injury(**kw):return app.validate(7,{"7":kw},{})
+    assert injury(injury=0,harm=2)["harm"]==2
+    assert "harm" not in injury(injury=1,harm=2)
+    with pytest.raises(app.Invalid):injury(injury=0)
