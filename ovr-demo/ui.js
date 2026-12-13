@@ -23,6 +23,8 @@ const actions = {
   "manager-feedback":["إرسال مراجعة المدير","Submit manager feedback"],close:["إغلاق البلاغ","Close report"]
 };
 const errors = {
+  quality_unavailable:["قسم إدارة الجودة غير متاح. تواصل مع مسؤول النظام.","Quality Management is unavailable. Contact the administrator."],
+  english_name_invalid:["اكتب الاسم الإنجليزي بأحرف لاتينية.","Enter the English spelling using Latin letters."],
   account_has_history:["للحساب سجل بلاغات. عطّله لحفظ تاريخه.","Disable this account to preserve its report history."],
   too_many_requests:["محاولات كثيرة. حاول بعد خمس دقائق.","Too many attempts. Try again in five minutes."],
   account_pending:["حسابك بانتظار موافقة مسؤول النظام.","Your account is awaiting administrator approval."],
@@ -248,6 +250,7 @@ function myAccount() {
     '<p>'+t("حسابي","My account")+'</p><h1>'+esc(tr(profile.names))+'</h1><span>'+esc(role)+'</span></div></section>'+
     '<div class="account-layout"><section class="panel account-identity"><h2>'+t("معلومات الحساب","Account information")+'</h2>'+
     '<dl><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><bdi>'+esc(profile.username)+'</bdi></dd></div>'+
+    (profile.role==="risk" && profile.department!=null?'<div><dt>'+t("القسم","Department")+'</dt><dd>'+esc(tr(field(1,"reporting").choices[profile.department]))+'</dd></div>':"")+
     (profile.email?'<div><dt>'+t("البريد الوظيفي","Work email")+'</dt><dd><bdi>'+esc(profile.email)+'</bdi></dd></div>':"")+
     (profile.title?'<div><dt>'+t("المسمّى الوظيفي","Job title")+'</dt><dd>'+esc(profile.title)+'</dd></div>':"")+
     '</dl><div class="account-exit">'+button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>'+
@@ -281,12 +284,12 @@ function myAccount() {
 function registrations(){
   const requests=state.pending_accounts||[];
   const rows=requests.map((a,i)=>{
-    const items=[[t("الاسم","Name"),a.display_name],[t("اسم المستخدم","Username"),a.username],[t("البريد الوظيفي","Work email"),a.email],[t("رقم الجوال","Mobile number"),a.mobile],[t("المسمّى الوظيفي","Job title"),a.job_title],[t("الدور المطلوب","Requested role"),registrationRoles()[a.role]],[t("القسم","Department"),a.department==null?"—":tr(field(1,"reporting").choices[a.department])]];
-    return '<details class="request-card"><summary><strong>'+esc(a.display_name)+'</strong><bdi>'+esc(a.email||a.username)+'</bdi><span>'+t("تفاصيل الطلب","Request details")+'</span></summary><dl>'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd><bdi>'+esc(value||"—")+'</bdi></dd></div>').join("")+'</dl><div class="controls">'+button(t("اعتماد الحساب","Approve account"),"approve-"+i)+button(t("رفض الطلب","Reject request"),"reject-"+i,"return-report")+'</div></details>';
+    const items=[[t("الاسم","Name"),tr(a.names)],[t("اسم المستخدم","Username"),a.username],[t("البريد الوظيفي","Work email"),a.email],[t("رقم الجوال","Mobile number"),a.mobile],[t("المسمّى الوظيفي","Job title"),a.job_title],[t("الدور المطلوب","Requested role"),registrationRoles()[a.role]],[t("القسم","Department"),a.department==null?"—":tr(field(1,"reporting").choices[a.department])]];
+    return '<details class="request-card"><summary><strong>'+esc(tr(a.names))+'</strong><bdi>'+esc(a.email||a.username)+'</bdi><span>'+t("تفاصيل الطلب","Request details")+'</span></summary><dl>'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd><bdi>'+esc(value||"—")+'</bdi></dd></div>').join("")+'</dl><div class="controls">'+button(t("اعتماد الحساب","Approve account"),"approve-"+i)+button(t("رفض الطلب","Reject request"),"reject-"+i,"return-report")+'</div></details>';
   }).join("");
   document.getElementById("page").innerHTML=heading(t("طلبات تسجيل الموظفين","Employee registrations"),t("بانتظار المراجعة","Awaiting review")+" · "+requests.length)+(rows||'<p class="panel">'+t("لا توجد طلبات بانتظار الاعتماد.","No requests awaiting approval.")+'</p>');
   requests.forEach((a,i)=>["approve","reject"].forEach(action=>on(action+"-"+i,"click",async e=>{
-    if(action==="reject" && !window.confirm(t("رفض طلب ","Reject registration for ")+a.display_name+"؟"))return;
+    if(action==="reject" && !window.confirm(t("رفض طلب ","Reject registration for ")+tr(a.names)+"؟"))return;
     const controls=e.currentTarget.closest(".controls").querySelectorAll("button");
     controls.forEach(b=>b.disabled=true);
     try{
@@ -407,7 +410,7 @@ async function administration() {
     const query=search.value.trim().toLowerCase();
     const accounts=data.accounts.filter(a=>
       (!roleFilter.value||a.role===roleFilter.value) && (!statusFilter.value||a.status===statusFilter.value) &&
-      [a.username,tr(a.names),a.email||""].some(value=>value.toLowerCase().includes(query))
+      [a.username,...a.names,a.email||""].some(value=>value.toLowerCase().includes(query))
     ).sort((a,b)=>statuses.indexOf(a.status)-statuses.indexOf(b.status)||tr(a.names).localeCompare(tr(b.names)));
     count.textContent=t("عدد النتائج: ","Results: ")+accounts.length;
     stats.innerHTML=statuses.map(status=>'<button type="button" class="admin-stat '+status+'" data-status="'+status+'" aria-pressed="'+(statusFilter.value===status)+'"><span>'+
@@ -421,7 +424,7 @@ async function administration() {
         '</span><span class="admin-state '+a.status+'">'+esc(labels[a.status])+'</span>';
       if(!editable) return '<div class="admin-row"><div class="admin-row-grid">'+identity+'<small>'+t("حساب محمي","Protected")+'</small></div></div>';
       return '<div class="admin-row"><div class="admin-row-grid">'+identity+button(t("إدارة","Manage"),"account-"+a.username,"outline")+'</div><template><form class="admin-edit admin-account" data-username="'+esc(a.username)+'">'+
-        '<label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60" value="'+esc(tr(a.names))+'"></label><label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],a.role)+'</select></label>'+
+        '<label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60" value="'+esc(a.names[0])+'"></label>'+englishNameField(a.english_name)+'<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],a.role)+'</select></label>'+
         '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
         '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
         departmentOptions(departments,(name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>',a.department)+'</select></label>'+
@@ -470,9 +473,14 @@ async function administration() {
     [...stats.querySelectorAll("button")].find(button=>button.dataset.status===tile.dataset.status)?.focus();
   });
   on("admin-add-user","click",()=>{
-    const dialog=directoryDialog(t("إضافة مستخدم","Add user"),'<form class="admin-edit"><label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60"></label><label>'+t("اسم المستخدم (قبل @)","Username (before @)")+'<input name="username" dir="ltr" required maxlength="64"></label><label>'+t("نطاق البريد","Email domain")+'<select name="domain">'+schema.email_domains.map(d=>'<option value="'+esc(d)+'">@'+esc(d)+'</option>').join("")+'</select></label><label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],"reporter")+'</select></label><label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+departmentOptions(departments,(name,i)=>'<option value="'+i+'">'+esc(tr(name))+'</option>')+'</select></label>'+reporterContactFields()+'<label>'+t("كلمة المرور (٨ خانات على الأقل)","Password (8 characters minimum)")+'<input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></label><button>'+t("إنشاء الحساب","Create account")+'</button></form>');
+    const dialog=directoryDialog(t("إضافة مستخدم","Add user"),'<form class="admin-edit"><label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60"></label>'+englishNameField()+'<label>'+t("اسم المستخدم (قبل @)","Username (before @)")+'<input name="username" dir="ltr" required maxlength="64"></label><label>'+t("نطاق البريد","Email domain")+'<select name="domain">'+schema.email_domains.map(d=>'<option value="'+esc(d)+'">@'+esc(d)+'</option>').join("")+'</select></label><label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],"reporter")+'</select></label><label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+departmentOptions(departments,(name,i)=>'<option value="'+i+'">'+esc(tr(name))+'</option>')+'</select></label>'+reporterContactFields()+'<label>'+t("كلمة المرور (٨ خانات على الأقل)","Password (8 characters minimum)")+'<input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></label><button>'+t("إنشاء الحساب","Create account")+'</button></form>');
     const form=dialog.querySelector("form");
-    function sync(){form.elements.department.required=form.elements.role.value!=="risk";}
+    function sync(){
+      const select=form.elements.department, risk=form.elements.role.value==="risk";
+      select.disabled=risk;
+      select.required=!risk;
+      if(risk) select.value=schema.quality_department??"";
+    }
     form.elements.role.onchange=sync;sync();
     form.onsubmit=async e=>{
       e.preventDefault();const values=Object.fromEntries(new FormData(form));const submit=form.querySelector("button");submit.disabled=true;
@@ -492,10 +500,10 @@ async function administration() {
     const save=form.querySelector("button");
     save.disabled=true;
     try {
-      await api("admin/accounts",{username:account.username,name:values.get("name"),role,status,department,password:values.get("password")});
+      await api("admin/accounts",{username:account.username,name:values.get("name"),english_name:values.get("english_name"),role,status,department,password:values.get("password")});
       data=await api("admin/accounts");
       const saved=data.accounts.find(entry=>entry.username===account.username);
-      if(!saved || saved.role!==role || saved.department!==department || saved.status!==status || tr(saved.names)!==values.get("name").trim()) throw new Error("save_mismatch");
+      if(!saved || saved.role!==role || saved.department!==department || saved.status!==status || saved.names[0]!==values.get("name").trim()) throw new Error("save_mismatch");
       dialog.close();draw();
       notice(t("تم حفظ الحساب.","Account saved."));
     } catch(err) {dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}
@@ -513,10 +521,13 @@ function departmentOptions(choices, render, current=null) {
 function registrationRoles() {
   return {reporter:t("موظف","Employee"),manager:t("رئيس قسم","Department head"),risk:t("إدارة المخاطر","Risk Management")};
 }
+function englishNameField(value=""){
+  return '<label>'+t("الاسم بالإنجليزية (اختياري)","English spelling (optional)")+'<input name="english_name" dir="ltr" maxlength="120" value="'+esc(value||"")+'"></label>';
+}
 function register() {
   const departments=field(1,"reporting").choices;
   document.querySelector("#page").innerHTML='<section class="access-card registration"><h2>'+t("إنشاء حساب","Create an account")+'</h2><form id="register-form">'+
-    '<label>'+t("اسم العرض","Display name")+'<input name="name" maxlength="60" required></label>'+
+    '<label>'+t("اسم العرض","Display name")+'<input name="name" maxlength="60" required></label>'+englishNameField()+
     '<div class="work-email-field"><label for="work-email-prefix">'+t("البريد الوظيفي","Work email")+'</label>'+
     '<div class="work-email-control" dir="ltr"><input id="work-email-prefix" name="username" maxlength="64" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" autocomplete="username" autocapitalize="none" placeholder="'+t("الجزء قبل @","Part before @")+'" required>'+
     '<select name="domain" aria-label="'+t("نطاق البريد","Email domain")+'" required>'+
@@ -527,6 +538,7 @@ function register() {
     Object.entries(registrationRoles()).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join("")+'</select></label>'+
     '<fieldset id="registration-department"><legend>'+t("القسم","Department")+'</legend>'+
     departmentPicker(departments,"department",t("القسم","Department"),false,null)+'</fieldset>'+
+    '<label id="risk-quality" hidden>'+t("القسم","Department")+'<input readonly value="'+esc(schema.quality_department==null?t("قسم إدارة الجودة غير متاح","Quality Management unavailable"):tr(departments[schema.quality_department]))+'"></label>'+
     reporterContactFields()+
     '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>'+
     '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
@@ -535,6 +547,7 @@ function register() {
     const department=document.querySelector("#registration-department");
     department.disabled=e.target.value==="risk";
     department.hidden=department.disabled;
+    document.querySelector("#risk-quality").hidden=!department.disabled;
   });
   on("register-form","submit",async e=>{
     e.preventDefault();
@@ -549,7 +562,7 @@ function register() {
     const submit=e.target.querySelector('button[type="submit"]');
     submit.disabled=true;
     try {
-      const result=await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),role:values.get("role"),department:values.has("department")?Number(values.get("department")):null,password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
+      const result=await api("register",{name:values.get("name"),english_name:values.get("english_name"),username:values.get("username"),domain:values.get("domain"),role:values.get("role"),department:values.has("department")?Number(values.get("department")):null,password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
       current="home";
       await refresh();
       if(result.pending) notice(t("تم إرسال طلب حسابك للاعتماد. يمكنك تسجيل الدخول بعد الموافقة.","Your account request has been submitted for approval. You can sign in once approved."));
@@ -1157,11 +1170,22 @@ function detail() {
 on("language","click",()=>{
   const form=document.querySelector("#ovr-form");
   const values=form ? [...form.querySelectorAll("[data-field], [data-time-part]")].map(el=>({value:el.value,checked:el.checked})) : null;
+  const registration=document.querySelector("#register-form");
+  const draft=registration?new FormData(registration):null;
   const editingMatrix=document.querySelector("#edit-matrix")?.hidden;
   const opened=activeAction;
   const username=document.querySelector("#username")?.value;
   const ref=document.querySelector("#ref")?.value, key=document.querySelector("#key")?.value;
   lang=1-lang;localStorage.setItem("ovr-lang",lang?"en":"ar");render();
+  if(draft){
+    const fresh=document.querySelector("#register-form");
+    for(const [key,value] of draft){
+      const control=fresh.elements.namedItem(key);
+      if(control) control.value=value;
+    }
+    fresh.elements.role.dispatchEvent(new Event("change"));
+    fresh.querySelector(".department-picker").dispatchEvent(new Event("change"));
+  }
   if (opened && current==="detail") document.querySelector("#action-"+selected.actions.indexOf(opened))?.click();
   if(editingMatrix) document.querySelector("#edit-matrix")?.click();
   if (values) {

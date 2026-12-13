@@ -88,10 +88,23 @@ def test_hospital_workflow(portal,monkeypatch):
         assert "private narrative" not in message and "0532146780" not in message
     assert api(actors["risk"],"report",dict(id=rid))["sections"]["11"]["notes"]=="review complete"
     assert api(emp,"report",dict(id=rid))["sections"]["11"]["reply"]=="For the reporter"
+    quality=api(admin,"schema")["quality_department"]
+    assert quality in deps
+    for user,spelling,expected in (("riska","","Thamer Alfraidy"),("riskb","Thamer Al-Furaidi","Thamer Al-Furaidi")):
+        applicant=client()
+        form=dict(signup,username=user,name="ثامر الفريدي",english_name=spelling,role="risk",department=next(d for d in deps if d!=quality))
+        assert api(applicant,"register",form)["pending"]
+        request=next(a for a in api(admin,"state")["pending_accounts"] if a["username"]==user)
+        assert request["department"]==quality and request["names"]==["ثامر الفريدي",expected]
+        api(actors["head"],"department/approve",dict(username=user),403)
+        api(admin,"department/approve",dict(username=user))
+        login(applicant,user,password)
+        profile=api(applicant,"state")["profile"]
+        assert profile["department"]==quality and profile["names"]==request["names"]
     body["5"]["anonymous"]=True
     guest=client();ref=api(guest,"create",body)
     with app.connect() as db:
-        assert [r[0] for r in db.execute("SELECT stage FROM mail_queue WHERE report=?",(ref["id"],))]==["intake","intake"]
+        assert [r[0] for r in db.execute("SELECT stage FROM mail_queue WHERE report=?",(ref["id"],))]==["intake"]*4
     assert api(guest,"report",ref)["sections"]=={}
     for target in (ref["id"],"OVR-missing"):
         assert api(guest,"report",dict(id=target,token="wrong"),404)=={"error":"missing"}

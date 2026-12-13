@@ -1,4 +1,5 @@
 import listing
+from staff_names import display_names
 import notifications
 from urllib.parse import urlsplit,parse_qs
 import identity
@@ -186,13 +187,23 @@ def init():
             else:
                 db.execute("INSERT INTO departments(ar,en,active,position) SELECT ?,?,1,coalesce(max(position),0)+1 FROM departments", labels)
             db.execute("INSERT INTO directory_migrations VALUES (?)", (directory_update,))
+        db.execute("CREATE TABLE IF NOT EXISTS department_bindings (purpose TEXT PRIMARY KEY, department INTEGER NOT NULL)")
+        db.execute("INSERT OR IGNORE INTO department_bindings SELECT 'risk_quality',id FROM departments "
+                   "WHERE active=1 AND (ar='إدارة الجودة' OR en='Quality Management' COLLATE NOCASE OR id=?) "
+                   "ORDER BY (ar='إدارة الجودة' OR en='Quality Management' COLLATE NOCASE) DESC,id LIMIT 1",
+                   (DEPARTMENT_CODES.index("qual"),))
+        quality = quality_department(db)
+        if quality is not None:
+            db.execute("UPDATE staff_accounts SET department=? WHERE account IN "
+                       "(SELECT account FROM account_controls WHERE role='risk' AND department IS NULL)", (quality,))
+            db.execute("UPDATE account_controls SET department=? WHERE role='risk' AND department IS NULL", (quality,))
         for table in ("mail_queue",):
             if "failed" not in {r["name"] for r in db.execute("PRAGMA table_info("+table+")")}:
                 db.execute("ALTER TABLE "+table+" ADD COLUMN failed INTEGER NOT NULL DEFAULT 0")
         if "event_time" not in {r["name"] for r in db.execute("PRAGMA table_info(mail_queue)")}:
             db.execute("ALTER TABLE mail_queue ADD COLUMN event_time TEXT")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(staff_accounts)")}
-        for column in ("email", "password_hash", "mobile", "job_title"):
+        for column in ("email", "password_hash", "mobile", "job_title", "english_name"):
             if column not in columns:
                 db.execute(f"ALTER TABLE staff_accounts ADD COLUMN {column} TEXT")
         if db.execute("SELECT 1 FROM staff_accounts WHERE username=?",(ADMIN_USERNAME,)).fetchone():
@@ -249,6 +260,20 @@ class LocalPasswords:
 
 
 PASSWORD_PROVIDER: identity.IdentityProvider=LocalPasswords()
+
+
+def quality_department(db):
+    row = db.execute("SELECT d.id FROM department_bindings b JOIN departments d ON d.id=b.department "
+                     "WHERE b.purpose='risk_quality' AND d.active=1").fetchone()
+    return row[0] if row else None
+
+
+def optional_english_name(value):
+    if value is None or value=="":
+        return None
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z][A-Za-z .’'-]{0,119}",value.strip()):
+        raise Invalid("english_name_invalid")
+    return value.strip()
 
 
 def active_departments(db):
@@ -319,13 +344,16 @@ def prepare_change(db,path,payload,session_id,cutoff):
 def manage_accounts(db, method, payload, actor, at, change=None):
     if method == "GET":
         accounts = [(ADMIN_USERNAME,ADMIN_ACCOUNT,ACCOUNT_NAMES[ADMIN_ACCOUNT],None,None,True)]
-        accounts.extend((r["username"],r["account"],[r["display_name"]]*2,r["email"],r["department"],True)
+        accounts.extend((r["username"],r["account"],display_names(r),r["email"],r["department"],True)
                         for r in db.execute("SELECT * FROM staff_accounts WHERE account LIKE 'staff-%'"))
         entries = []
         for user,key,names,email,department,private_password in accounts:
             role,status,department,override = account_control(db,key,department)
             entries.append(dict(username=user,names=names,email=email,department=department,role=role,status=status,
                                 protected=key==ADMIN_ACCOUNT, private_password=private_password or bool(override)))
+        overrides = {r["username"]:r["english_name"] for r in db.execute("SELECT username,english_name FROM staff_accounts")}
+        for entry in entries:
+            entry["english_name"]=overrides.get(entry["username"])
         entries.sort(key=lambda entry: (entry["status"] != "pending", entry["username"]))
         audit = [dict(row) for row in db.execute("SELECT * FROM account_audit ORDER BY id DESC LIMIT 30")]
         return dict(accounts=entries,audit=audit)
@@ -366,6 +394,9 @@ def manage_accounts(db, method, payload, actor, at, change=None):
     role,status,department = (payload.get("role"),payload.get("status"),payload.get("department"))
     if role not in ("reporter","manager","risk") or status not in ACCOUNT_STATES:
         raise Invalid("invalid")
+    if operation=="create" and role=="risk":
+        department=quality_department(db)
+        if department is None: raise Invalid("quality_unavailable")
     original_department = registered["department"] if registered else ROLES[target]
     _, _, current_department, override = account_control(db, target, original_department)
     if (department is not None or role != "risk") and (type(department) is not int or (department not in active_departments(db) and department != current_department)):
@@ -377,7 +408,8 @@ def manage_accounts(db, method, payload, actor, at, change=None):
     name=payload.get("name",registered["display_name"])
     if not isinstance(name,str) or not 1<=len(name.strip())<=60:
         raise Invalid("invalid")
-    db.execute("UPDATE staff_accounts SET display_name=?,department=? WHERE account=?",(name.strip(),department if department is not None else -1,target))
+    english_name=optional_english_name(payload.get("english_name",registered["english_name"]))
+    db.execute("UPDATE staff_accounts SET display_name=?,english_name=?,department=? WHERE account=?",(name.strip(),english_name,department if department is not None else -1,target))
     db.execute("INSERT OR REPLACE INTO account_controls VALUES (?,?,?,?,?)",
                (target,role,status,department,change.replacement if password and operation!="create" else override))
     db.execute("DELETE FROM sessions WHERE account=?", (target,))
@@ -846,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                             if role not in ("reporter", "manager", "risk"):
                                 raise Invalid("invalid")
                             if role == "risk":
-                                department = None
+                                department = None  # Assigned from the active directory inside the write transaction.
                             elif type(department) is not int or department not in active_departments(db):
                                 raise Invalid("invalid")
                             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
@@ -856,8 +888,11 @@ class Handler(BaseHTTPRequestHandler):
                             mobile, title = reporter_contact(payload)
                             db.execute("BEGIN IMMEDIATE")
                             if existing or db.execute("SELECT 1 FROM staff_accounts WHERE username=?",(username,)).fetchone(): return self.send({"pending":True})
-                            db.execute("INSERT INTO staff_accounts (username,account,display_name,department,email,password_hash,mobile,job_title) VALUES (?,?,?,?,?,?,?,?)",
-                                       (username,account,name.strip(),department if department is not None else -1,username+"@"+domain,stored,mobile,title))
+                            if role=="risk":
+                                department=quality_department(db)
+                                if department is None: raise Invalid("quality_unavailable")
+                            db.execute("INSERT INTO staff_accounts (username,account,display_name,department,email,password_hash,mobile,job_title,english_name) VALUES (?,?,?,?,?,?,?,?,?)",
+                                       (username,account,name.strip(),department if department is not None else -1,username+"@"+domain,stored,mobile,title,optional_english_name(payload.get("english_name"))))
                             db.execute("INSERT INTO account_controls VALUES (?,?,?,?,?)", (account,role,"pending",department,None))
                             ledger.append(db,account,role,"registration.requested")
                             db.commit()
@@ -931,7 +966,7 @@ class Handler(BaseHTTPRequestHandler):
             fields = [dict(f,choices=choices) if f["key"] in ("reporting","responding","involved") else f for f in SECTIONS[1]["fields"]]
             sections = {**SECTIONS,1:dict(SECTIONS[1],fields=fields)}
             active = [row["id"] for row in sorted(rows,key=lambda row:row["position"]) if row["active"]]
-            return dict(workflow_labels=notifications.STAGES,sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
+            return dict(quality_department=quality_department(db),workflow_labels=notifications.STAGES,sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
         registered = db.execute("SELECT * FROM staff_accounts WHERE account=?", (account,)).fetchone() if account and account!=ADMIN_ACCOUNT else None
         department = registered["department"] if registered else ROLES.get(account)
         account_role,_,department,account_password=account_control(db,account,department)
@@ -990,7 +1025,7 @@ class Handler(BaseHTTPRequestHandler):
         profile = None
         if account:
             username = registered["username"] if registered else next(user for user,key in USERNAMES.items() if key == account)
-            names = [registered["display_name"]]*2 if registered else ACCOUNT_NAMES[account]
+            names = display_names(registered) if registered else ACCOUNT_NAMES[account]
             profile = dict(username=username, names=names, role=account_role, needs_setup=needs_setup, department=department, email=registered["email"] if registered else None,
                            mobile=registered["mobile"] if registered else None,
                            title=registered["job_title"] if registered else None,
@@ -1024,8 +1059,8 @@ class Handler(BaseHTTPRequestHandler):
                              categories=Counter(c for r in reports for c in r["categories"]))
             pending = []
             if account_role in ("manager","admin") and not needs_setup:
-                pending = [dict(item) for item in db.execute(
-                    "SELECT d.username,d.display_name,d.email,d.mobile,d.job_title,c.department,c.role FROM staff_accounts d JOIN account_controls c ON c.account=d.account "
+                pending = [dict(item,names=display_names(item)) for item in db.execute(
+                    "SELECT d.username,d.display_name,d.english_name,d.email,d.mobile,d.job_title,c.department,c.role FROM staff_accounts d JOIN account_controls c ON c.account=d.account "
                     "WHERE c.role IN ('reporter','manager','risk') AND c.status='pending' AND (?='admin' OR (c.role='reporter' AND c.department=?)) ORDER BY d.display_name", (account_role,department)
                 )]
             return dict(account=account,profile=profile,reports=reports,next_cursor=cursor,stats=stats,pending_accounts=pending)
@@ -1103,8 +1138,8 @@ class Handler(BaseHTTPRequestHandler):
             )]
             if not flags:
                 return dict(flags=[],names=[],username="")
-            employee = db.execute("SELECT display_name,username FROM staff_accounts WHERE account=?", (owner,)).fetchone()
-            names = [employee["display_name"]]*2 if employee else ACCOUNT_NAMES.get(owner, ["",""])
+            employee = db.execute("SELECT display_name,english_name,username FROM staff_accounts WHERE account=?", (owner,)).fetchone()
+            names = display_names(employee) if employee else ACCOUNT_NAMES.get(owner, ["",""])
             username = employee["username"] if employee else next((name for name,key in USERNAMES.items() if key==owner),"")
             return dict(flags=flags,names=names,username=username)
         if self.path == "/api/reporter-details":
