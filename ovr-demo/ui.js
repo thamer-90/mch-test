@@ -1012,7 +1012,7 @@ function workflow(r) {
     feedback:t("المُبلّغ والمدير المباشر، ثم إدارة المخاطر للإغلاق","Reporter and direct manager, then Risk Management for closure")
   };
   return '<section class="panel workflow"><h2>'+t("مسار البلاغ","Report workflow")+'</h2><ol>'+
-    order.map((step,i)=>'<li class="'+(i<index?"done":i===index?"current":"")+'"'+(i===index?' aria-current="step"':"")+'><b>'+(i<index?"✓":i+1)+'</b>'+tr(stages[step])+'</li>').join("")+
+    order.map((step,i)=>'<li class="'+(i<index?"done":i===index?"current":"")+'"'+(i===index?' aria-current="step"':"")+'><b>'+(i<index?"✓":i+1)+'</b>'+esc(tr((r.workflow===2?schema.workflow_labels:stages)[step]))+'</li>').join("")+
     '</ol><p>'+ (r.actions.length?t("إجراء متاح لك","Your action is available"):r.stage!=="closed"?t("بانتظار ","Waiting for ")+next[r.stage]:t("اكتملت معالجة البلاغ","Report workflow complete"))+'</p></section>';
 }
 function detail() {
@@ -1023,7 +1023,7 @@ function detail() {
     '<div class="owner-flag-actions">'+button((hiddenAlert?t("عرض أوسمة الحساب","View account flags"):t("مراجعة حساب المُبلّغ الموسوم","Review flagged reporter account"))+" ("+r.owner_flag_count+")","inspect-owner","outline")+
     (hiddenAlert?"":button(t("إخفاء التنبيه","Dismiss alert"),"dismiss-owner","outline"))+'</div>':"";
   const numbers=["risk","admin"].includes(r.role)?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
-  document.querySelector("#page").innerHTML=heading(r.id,tr(stages[r.stage]))+
+  document.querySelector("#page").innerHTML=heading(r.id,tr((r.workflow===2?schema.workflow_labels:stages)[r.stage]))+
     '<p class="print-confidential">'+esc(facilityLabel())+'</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
     r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i,a==="return"?"return-report":"")).join("")+(r.can_flag_owner!==undefined?button(t("وسم البلاغ","Flag report"),"manage-flag","outline"):"")+'</div><div id="action-area"></div>'+

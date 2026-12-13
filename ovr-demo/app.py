@@ -1,4 +1,5 @@
 import listing
+import notifications
 from urllib.parse import urlsplit,parse_qs
 import identity
 import ledger
@@ -188,6 +189,8 @@ def init():
         for table in ("mail_queue",):
             if "failed" not in {r["name"] for r in db.execute("PRAGMA table_info("+table+")")}:
                 db.execute("ALTER TABLE "+table+" ADD COLUMN failed INTEGER NOT NULL DEFAULT 0")
+        if "event_time" not in {r["name"] for r in db.execute("PRAGMA table_info(mail_queue)")}:
+            db.execute("ALTER TABLE mail_queue ADD COLUMN event_time TEXT")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(staff_accounts)")}
         for column in ("email", "password_hash", "mobile", "job_title"):
             if column not in columns:
@@ -575,48 +578,48 @@ def mail_enabled():
     return all(os.environ.get(key) for key in ("OVR_SMTP_HOST", "OVR_MAIL_FROM", "OVR_PORTAL_URL")) and os.environ["OVR_PORTAL_URL"].startswith("https://")
 
 
-def mail_recipients(db, row, sections, timeline):
-    accounts = {r["account"]: (r["department"], r["email"]) for r in
-                db.execute("SELECT account,department,email FROM staff_accounts")}
-    directory = json.loads(os.environ.get("OVR_MAIL_DIRECTORY", "{}"))
-    for username, account in USERNAMES.items():
-        accounts[account] = (ROLES[account], directory.get(username))
-    addresses = {}
-    for account, (department, email) in accounts.items():
-        if not isinstance(email,str) or not re.fullmatch(r"[A-Za-z0-9._+%-]+@(?:moh\.gov\.sa|hhc\.med\.sa)", email, re.I):
-            continue
-        role,status,department,_ = account_control(db,account,department)
-        if status != "active" or role not in ("manager","reporter"):
-            continue
-        if account == row["owner"] and row["token"]:
-            continue
-        if row["stage"] == "returned":
-            if account == row["owner"]:
-                addresses[account] = email
-            continue
-        actor = access(row,sections,account,None,role,department)
-        if actor and set(actions_for(row,sections,actor,timeline)).intersection(
-                ("assess","respond","reporter-feedback","manager-feedback")):
-            addresses[account] = email
-    return addresses
+def mail_recipients(db, row, sections, event):
+    staff = db.execute(
+        "SELECT d.account,d.username,d.email,c.role,c.department FROM staff_accounts d "
+        "JOIN account_controls c ON c.account=d.account WHERE c.status='active'"
+    ).fetchall()
+    leads = {u.strip().lower() for u in os.getenv("OVR_RISK_LEAD_USERNAMES","").split(",") if u.strip()}
+    risk_users = [person["username"] for person in staff if person["role"]=="risk"]
+    if not leads and len(risk_users)==1:
+        leads = set(risk_users)
+    recipients = {}
+    for person in staff:
+        role, unit = person["role"], person["department"]
+        owner = person["account"]==row["owner"] and not row["token"] and role=="reporter"
+        head = role=="manager" and unit==sections["1"]["reporting"]
+        responding = role=="manager" and unit==sections["1"]["responding"]
+        lead = role=="risk" and person["username"].lower() in leads
+        eligible = {"receipt":owner, "intake":role=="risk", "assessment":head,
+                    "review":lead, "response":responding, "feedback":owner or head,
+                    "ready":lead, "closed":owner or head or responding or lead, "returned":owner}
+        if eligible.get(event) and isinstance(person["email"],str) and re.fullmatch(
+                r"[A-Za-z0-9._+%-]+@(?:moh\.gov\.sa|hhc\.med\.sa)",person["email"],re.I):
+            recipients[person["account"]] = person["email"]
+    return recipients
 
 
-def enqueue_mail(db, report, sections, timeline):
+def enqueue_mail(db, report, sections, event, at):
     if not mail_enabled():
         return
     row = db.execute("SELECT * FROM reports WHERE id=?", (report,)).fetchone()
-    accounts = mail_recipients(db,row,sections,timeline)
-    db.executemany("INSERT OR IGNORE INTO mail_queue(report,stage,account,due) VALUES (?,?,?,?)",
-                   [(report,row["stage"],account,time.time()) for account in accounts])
+    accounts = mail_recipients(db,row,sections,event)
+    if event in ("review","ready") and not accounts:
+        logging.warning("No active risk lead mail recipient; check OVR_RISK_LEAD_USERNAMES")
+    db.executemany("INSERT OR IGNORE INTO mail_queue(report,stage,account,due,event_time) VALUES (?,?,?,?,?)",
+                   [(report,event,account,time.time(),at) for account in accounts])
 
 
-def deliver_mail(address):
+def deliver_mail(address, report, body):
     msg = EmailMessage()
     msg["From"] = os.environ["OVR_MAIL_FROM"]
     msg["To"] = address
-    msg["Subject"] = "OVR | إشعار بإجراء على بلاغ"
-    msg.set_content("لديك تحديث في منصة البلاغات. سجّل الدخول للاطلاع عليه.\n"
-                    "Please sign in to review your notification.\n" + os.environ["OVR_PORTAL_URL"])
+    msg["Subject"] = "OVR | "+report+" | تحديث البلاغ"
+    msg.set_content(body)
     port = int(os.environ.get("OVR_SMTP_PORT","587"))
     context = ssl.create_default_context()
     host = os.environ["OVR_SMTP_HOST"]
@@ -640,12 +643,20 @@ def process_mail():
             return False
         row = db.execute("SELECT * FROM reports WHERE id=?", (job["report"],)).fetchone()
         address = None
-        if row and row["stage"] == job["stage"]:
-            address = mail_recipients(db,row,json.loads(row["sections"]),json.loads(row["timeline"])).get(job["account"])
+        event = job["stage"]
+        if row and (job["event_time"] or row["stage"]==event):
+            sections = json.loads(row["sections"])
+            address = mail_recipients(db,row,sections,event).get(job["account"])
+            if address:
+                timeline = json.loads(row["timeline"])
+                old_action = {"assessment":"route","response":"review","feedback":"respond","returned":"return"}.get(event,event)
+                at = timeline_date(job["event_time"] or timeline.get(old_action) or timeline["create"]).astimezone(LOCAL)
+                dept = db.execute("SELECT ar,en FROM departments WHERE id=?",(sections["1"]["reporting"],)).fetchone()
+                body = notifications.content(event,job["report"],tuple(dept) if dept else ("غير محدد","Unspecified"),at,os.environ["OVR_PORTAL_URL"])
         db.execute("UPDATE mail_queue SET due=?,attempts=attempts+1 WHERE rowid=?",
                    (time.time()+min(3600,120*2**min(job["attempts"],5)),job["rowid"]))
     if address:
-        deliver_mail(address)
+        deliver_mail(address,job["report"],body)
     with closing(connect()) as db, db:
         if address and job["stage"]=="feedback":
             recipient_role,_,unit,_=account_control(db,job["account"],None)
@@ -920,7 +931,7 @@ class Handler(BaseHTTPRequestHandler):
             fields = [dict(f,choices=choices) if f["key"] in ("reporting","responding","involved") else f for f in SECTIONS[1]["fields"]]
             sections = {**SECTIONS,1:dict(SECTIONS[1],fields=fields)}
             active = [row["id"] for row in sorted(rows,key=lambda row:row["position"]) if row["active"]]
-            return dict(sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
+            return dict(workflow_labels=notifications.STAGES,sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
         registered = db.execute("SELECT * FROM staff_accounts WHERE account=?", (account,)).fetchone() if account and account!=ADMIN_ACCOUNT else None
         department = registered["department"] if registered else ROLES.get(account)
         account_role,_,department,account_password=account_control(db,account,department)
@@ -1065,6 +1076,8 @@ class Handler(BaseHTTPRequestHandler):
             token = create_tracking_key() if anonymous else None
             db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,encode(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
+            for event in ("receipt","intake"):
+                enqueue_mail(db,identifier,s,event,at)
             return dict(id=identifier,token=token)
         if self.path not in ("/api/report","/api/action","/api/reporter-details","/api/owner-flags"):
             raise LookupError()
@@ -1173,8 +1186,10 @@ class Handler(BaseHTTPRequestHandler):
         timeline[action] = at
         db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
         db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))
-        if stage != row["stage"] and stage in ("assessment","response","feedback","returned"):
-            enqueue_mail(db,identifier,s,timeline)
+        if stage != row["stage"]:
+            enqueue_mail(db,identifier,s,stage,at)
+        elif stage=="feedback" and action in ("reporter-feedback","manager-feedback") and "close" in actions_for(row,s,"risk",timeline):
+            enqueue_mail(db,identifier,s,"ready",at)
         return dict(ok=True)
 
 

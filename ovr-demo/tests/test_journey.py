@@ -25,6 +25,8 @@ def test_hospital_workflow(portal,monkeypatch):
     for name,role,dept in (("head","manager",deps[0]),("other","manager",deps[1]),("risk","risk",None)):
         api(admin,"admin/accounts",dict(operation="create",username=name,role=role,status="active",department=dept,name=name,domain="moh.gov.sa",password=password))
         c=actors[name]=client();login(c,name,password)
+    api(admin,"admin/accounts",dict(operation="create",username="riskteam",role="risk",status="active",department=None,name="Risk Team",domain="moh.gov.sa",password=password))
+    monkeypatch.setenv("OVR_RISK_LEAD_USERNAMES","risk")
     emp=actors["emp"]=client();auth=dict(username="employee",password=password)
     signup=dict(**auth,name="Employee",department=deps[0],domain="hhc.med.sa")
     assert api(emp,"register",signup)==api(emp,"register",signup)
@@ -47,6 +49,10 @@ def test_hospital_workflow(portal,monkeypatch):
     assert api(admin,"state")["pending_accounts"]==[]
     dt=app.now().strftime("%Y-%m-%dT%H:%M")
     body={"1":dict(date=dt,discovery=dt,location="A",reporting=deps[0],responding=deps[1]),"3":{"type":2},"4":{"description":"private narrative"},"5":dict(anonymous=False,name="Test",mobile="0532146780",email="test@hhc.med.sa")}
+    for key,value in {"OVR_SMTP_HOST":"smtp.invalid","OVR_MAIL_FROM":"system@example.invalid","OVR_PORTAL_URL":"https://portal.example.invalid"}.items():
+        monkeypatch.setenv(key,value)
+    captured=[]
+    monkeypatch.setattr(app,"deliver_mail",lambda address,report,body:captured.append((address,report,body)))
     rid=api(emp,"create",body)["id"]
     for path in ("report","action","reporter-details"):api(admin,path,dict(id=rid),403)
     assert set(api(admin,"state")["reports"][0])=={"id","stage","created","closed_at"}
@@ -63,10 +69,29 @@ def test_hospital_workflow(portal,monkeypatch):
         if action=="close":
             api(c,"action",data,400);data["11"]["notes"]="review complete"
         api(c,"action",data)
+    # Deliver only after closure to exercise delayed workers and distinct event snapshots.
+    expected={"receipt":{"employee"}, "intake":{"risk","riskteam"}, "assessment":{"head"}, "review":{"risk"},
+              "response":{"other"}, "feedback":{"employee","head"}, "ready":{"risk"}, "closed":{"employee","head","other","risk"}}
+    with app.connect() as db:
+        queued=db.execute("SELECT m.stage,d.username,m.event_time FROM mail_queue m JOIN staff_accounts d USING(account) ORDER BY m.rowid").fetchall()
+        assert {(r["stage"],r["username"]) for r in queued}=={(event,user) for event,users in expected.items() for user in users}
+        department=tuple(db.execute("SELECT ar,en FROM departments WHERE id=?",(deps[0],)).fetchone())
+    while app.process_mail(): pass
+    assert len(captured)==len(queued)==13
+    for (email,report,message),job in zip(captured,queued):
+        assert email.split("@")[0]==job["username"] and report==rid and rid in message
+        stage={"receipt":"intake","ready":"feedback"}.get(job["stage"],job["stage"])
+        assert all(label in message for label in app.notifications.STAGES[stage])
+        assert all(label in message for label in department)
+        assert {"closed":"Closed","receipt":"Open"}.get(job["stage"],"In Progress") in message
+        assert app.timeline_date(job["event_time"]).strftime("%d-%m-%Y %I:%M %p") in message
+        assert "private narrative" not in message and "0532146780" not in message
     assert api(actors["risk"],"report",dict(id=rid))["sections"]["11"]["notes"]=="review complete"
     assert api(emp,"report",dict(id=rid))["sections"]["11"]["reply"]=="For the reporter"
     body["5"]["anonymous"]=True
     guest=client();ref=api(guest,"create",body)
+    with app.connect() as db:
+        assert [r[0] for r in db.execute("SELECT stage FROM mail_queue WHERE report=?",(ref["id"],))]==["intake","intake"]
     assert api(guest,"report",ref)["sections"]=={}
     for target in (ref["id"],"OVR-missing"):
         assert api(guest,"report",dict(id=target,token="wrong"),404)=={"error":"missing"}

@@ -20,6 +20,9 @@ url=input("Official HTTPS portal URL for report notifications: ").strip()
 if not url.startswith("https://") or not url[8:]:
     raise SystemExit("An HTTPS portal URL is required.")
 settings.update(OVR_PORTAL_URL=url,OVR_SMTP_HOST=host,OVR_SMTP_PORT=port,OVR_MAIL_FROM=sender,OVR_SMTP_USER=user,OVR_SMTP_PASSWORD=password)
+leads=input("Risk lead username(s), comma-separated (Enter to keep current selection): ").strip()
+if leads:
+    settings["OVR_RISK_LEAD_USERNAMES"]=leads
 with tempfile.NamedTemporaryFile(mode="w",dir=path.parent,delete=False) as f:
     json.dump(settings,f)
     f.flush()
