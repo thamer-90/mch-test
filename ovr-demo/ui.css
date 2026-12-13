@@ -516,3 +516,43 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
     .admin-tile:hover,.quality-card:hover{box-shadow:0 7px 22px #103d4820}
   }
 }
+
+@media screen{
+  .directory-dialog:has(.admin-account){width:min(49rem,94vw);padding:0;max-height:88vh;background:#fafcfc}
+  .directory-dialog:has(.admin-account)>header{margin:0;padding:1.15rem 1.45rem;border:0;background:#143d48;color:white}
+  .directory-dialog .admin-account{display:grid;grid-template-columns:1fr;padding:1.25rem;gap:1.1rem}
+  .admin-account fieldset{margin:0;padding:0;border:0;min-width:0}
+  .admin-account legend{padding:0;margin:0 0 .65rem;background:none;border:0;color:#226258;font-size:.98rem}
+  .account-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#dbe5e6;border:1px solid #dbe5e6;border-radius:.9rem;overflow:hidden}
+  .admin-account .account-edit-grid label{margin:0;padding:.75rem .9rem;min-width:0;background:#f0f4f5;color:#4b656b;font-size:.83rem}
+  .admin-account .account-edit-grid label:has(:enabled:is(input,select)){background:white;box-shadow:inset 0 -2px #117e72}
+  .admin-account .account-edit-grid label.field-changed{border-inline-start:3px solid #168378}
+  .admin-account .account-edit-grid :is(input,select){margin-top:.2rem;min-height:2.5rem;color:#183a45;font-size:1rem}
+  .admin-account .account-edit-grid :disabled{border-color:transparent;background:transparent;padding-inline:.12rem}
+  .admin-account .edit-pencil{width:1.85rem;height:1.85rem;border-radius:50%;background:white;border:1px solid #b9cdd0}
+  .edit-footer{display:flex;justify-content:space-between;align-items:center;gap:.7rem;padding-top:1rem;border-top:1px solid var(--line)}
+  .edit-footer #delete-user{color:#963c43;background:transparent;border-color:#dcbfc1}
+  .directory-dialog:has(.admin-account)>.dialog-status:not(:empty){margin:0;padding:.75rem 1.25rem}
+  .profile{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+  .profile-date{font-size:.93rem;color:#e2f3f0;border-inline-start:1px solid #82b3b4;padding-inline-start:1rem}
+  .inbox .report-filters{display:flex;background:#eff5f5;border-radius:1rem;padding:.55rem;gap:.35rem}
+  .inbox .report-filters button{border:0;border-radius:.65rem;background:transparent}
+  .inbox .report-filters button[aria-pressed=true]{background:white;color:#075c53;box-shadow:0 2px 8px #1739411f}
+  .inbox .report-row{margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:1.05rem .7rem}
+  .inbox .row-arrow{display:grid;place-items:center;border-radius:50%;background:#edf4f4;width:1.85rem;height:1.85rem}
+  @media(min-width:781px){
+    .access-layout{gap:0;padding:.6rem;border:1px solid var(--line);border-radius:1.8rem;background:white;box-shadow:0 20px 65px -35px #16455780}
+    .access-intro{min-height:29rem;border-radius:1.35rem}
+    .access-card{border:0;box-shadow:none;padding:clamp(2rem,4vw,4rem);width:100%}
+  }
+  @media(max-width:560px){
+    .account-edit-grid{grid-template-columns:minmax(0,1fr)}
+    .directory-dialog .admin-account{padding:.9rem}
+    .profile-date{font-size:.8rem}
+  }
+}
+@media screen and (min-width:960px){
+  .admin-tiles{max-width:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:.8rem}
+  .admin-tiles .admin-tile{min-height:5.25rem;gap:.65rem;padding:1rem}
+  .quality-chart{background:#fcfefe}
+}

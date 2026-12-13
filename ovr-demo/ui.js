@@ -211,7 +211,7 @@ function profile(account) {
   const greeting=hour<12?t("صباح الخير","Good morning"):t("مساء الخير","Good evening");
   return '<section class="profile"><div class="profile-main"><p class="profile-context">'+t("لوحة البلاغات","Reports dashboard")+'</p><h1>'+esc(greeting+(lang?", ":"، ")+name)+
     '</h1><p class="profile-role">'+esc(roleLabel(account))+'</p></div>'+
-    '</section>';
+    '<time class="profile-date">'+esc(new Intl.DateTimeFormat(lang?"en-GB":"ar-SA-u-ca-gregory",{weekday:"long",day:"numeric",month:"long",timeZone:"Asia/Riyadh"}).format(new Date()))+'</time></section>';
 }
 function aboutSite(){
   document.querySelector("#page").innerHTML='<article class="about-site"><header class="about-title"><img src="/logo.png" alt="'+t("شعار تجمع حائل الصحي","Hail Health Cluster logo")+'"><h1>'+t("حول الموقع","About the site")+'</h1><p>'+t("نظام بلاغات الحوادث والوقائع","Occurrence Variance Reporting System")+'</p></header>'+
@@ -545,12 +545,12 @@ async function administration() {
         '</span><span class="admin-state '+a.status+'">'+esc(labels[a.status])+'</span>';
       if(!editable) return '<div class="admin-row"><div class="admin-row-grid">'+identity+'<small>'+t("حساب محمي","Protected")+'</small></div></div>';
       return '<div class="admin-row"><div class="admin-row-grid">'+identity+button(t("إدارة","Manage"),"account-"+a.username,"outline")+'</div><template><form class="admin-edit admin-account" data-username="'+esc(a.username)+'">'+
-        '<label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60" value="'+esc(a.names[0])+'"></label>'+englishNameField(a.english_name)+'<label>'+t("اسم المستخدم","Username")+'<input name="new_username" required maxlength="64" value="'+esc(a.username)+'"></label><label>'+t("البريد الوظيفي","Work email")+'<input name="email" type="email" required value="'+esc(a.email)+'"></label>'+reporterContactFields(a)+'<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],a.role)+'</select></label>'+
+        '<fieldset><legend>'+t("هوية الموظف","Employee identity")+'</legend><div class="account-edit-grid"><label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60" value="'+esc(a.names[0])+'"></label>'+englishNameField(a.english_name)+'<label>'+t("اسم المستخدم","Username")+'<input name="new_username" required maxlength="64" value="'+esc(a.username)+'"></label><label>'+t("البريد الوظيفي","Work email")+'<input name="email" type="email" required value="'+esc(a.email)+'"></label>'+reporterContactFields(a)+'</div></fieldset><fieldset><legend>'+t("الصلاحيات والدخول","Access and sign-in")+'</legend><div class="account-edit-grid"><label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],a.role)+'</select></label>'+
         '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
         '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
         departmentOptions(departments,(name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>',a.department)+'</select></label>'+
         '<label>'+t("كلمة مرور جديدة (اختياري)","New password (optional)")+'<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>'+
-        '<button>'+t("حفظ الحساب","Save account")+'</button>'+button(t("حذف الحساب","Delete account"),"delete-user","return-report")+'</form></template></div>';
+        '</div></fieldset><div class="edit-footer"><button type="submit">'+t("حفظ الحساب","Save account")+'</button>'+button(t("حذف الحساب","Delete account"),"delete-user","return-report")+'</div></form></template></div>';
     }).join(""):'<p>'+t("لا توجد نتائج.","No results.")+'</p>';
     list.insertAdjacentHTML("beforeend",pager.footer);pager.bind();
     for(const a of pager.items)on("account-"+a.username,"click",e=>{
@@ -562,16 +562,43 @@ async function administration() {
       };
       form.elements.role.onchange=syncDepartment;
       syncDepartment();
+      const changes=new Map();
+      const save=form.querySelector('[type="submit"]');
+      save.disabled=true;
       for(const control of form.querySelectorAll("input,select")){
-        control.disabled=true;
+        const initial=control.value;
         const caption=control.closest("label");
         const edit=document.createElement("button");
         edit.type="button";edit.className="edit-pencil";edit.textContent="✎";
         edit.setAttribute("aria-label",t("تعديل ","Edit ")+caption.firstChild.textContent);
         caption.prepend(edit);
-        edit.onclick=e=>{e.preventDefault();control.disabled=false;edit.hidden=true;control.focus();};
+        let previous=initial;
+        function track(){
+          if(control.value===initial)changes.delete(control.name);
+          else changes.set(control.name,control.value);
+          caption.classList.toggle("field-changed",changes.has(control.name));
+          save.disabled=changes.size===0;
+        }
+        function lock(focusPencil=false){
+          if(control.disabled)return;
+          track();edit.hidden=false;control.disabled=true;
+          if(focusPencil)edit.focus();
+        }
+        function unlock(){
+          previous=control.value;control.disabled=false;edit.hidden=true;control.focus();
+        }
+        control.disabled=true;
+        edit.onclick=e=>{e.preventDefault();unlock();};
+        control.addEventListener("input",track);
+        control.addEventListener("blur",()=>lock());
+        control.addEventListener("keydown",e=>{
+          if(e.isComposing)return;
+          if(e.key==="Escape"){e.preventDefault();e.stopPropagation();control.value=previous;syncDepartment();lock(true);}
+          if(e.key==="Enter" && control.tagName==="INPUT"){e.preventDefault();lock(true);}
+        });
+        if(control.tagName==="SELECT")control.addEventListener("change",()=>lock(true));
       }
-      form.addEventListener("submit",e=>saveAccount(e,dialog));
+      form.addEventListener("submit",e=>saveAccount(e,dialog,changes));
       dialog.querySelector("#delete-user").onclick=async ()=>{
         if(!confirm(t("حذف حساب ","Delete account ")+a.username+"؟"))return;
         try{await api("admin/accounts",{operation:"delete",username:a.username});data=await api("admin/accounts");dialog.close();draw();}
@@ -619,15 +646,24 @@ async function administration() {
       catch(err){dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}finally{submit.disabled=false;}
     };
   });
-  async function saveAccount(e,dialog){
+  async function saveAccount(e,dialog,changes){
     e.preventDefault();
     const form=e.target;
-    const values=new FormData(form);
     const account=data.accounts.find(a=>a.username===form.dataset.username);
-    const updates=Object.fromEntries(values);
+    const updates=Object.fromEntries(changes);
+    for(const name of changes.keys()){
+      const control=form.elements.namedItem(name);
+      const wasLocked=control.disabled;
+      control.disabled=false;
+      if(!control.validity.valid){
+        control.closest("label").querySelector(".edit-pencil").click();
+        control.reportValidity();return;
+      }
+      control.disabled=wasLocked;
+    }
     if(!Object.keys(updates).length)return;
     if("department" in updates) updates.department=updates.department===""?null:Number(updates.department);
-    const save=form.querySelector("button:not([type])");save.disabled=true;
+    const save=form.querySelector('[type="submit"]');save.disabled=true;
     try {
       await api("admin/accounts",{username:account.username,...updates});
       data=await api("admin/accounts");
