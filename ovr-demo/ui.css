@@ -418,3 +418,8 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
 @media(max-width:560px){.admin-tiles{gap:.65rem}.admin-tiles .admin-tile{flex-direction:column;align-items:start;gap:.55rem;padding:.85rem}.guest-actions{gap:.4rem}.dir-toolbar{align-items:end}}
 
 .report-filters #filter-action strong.action-count{background:#ad233d;color:#fff;border-radius:999px;min-width:1.65rem;text-align:center;font-weight:800}
+
+#registration-department{min-width:0;margin:0;padding:0;border:0}
+#registration-department legend{padding:0;margin-bottom:.35rem;font-weight:600}
+#registration-department .department-options input{width:auto;min-height:0}
+.pending-account-badge{display:inline-grid;place-items:center;min-width:1.45em;padding:.1em .35em;border-radius:1em;background:#b42332;color:white;font-size:.85em;line-height:1.35;vertical-align:middle}

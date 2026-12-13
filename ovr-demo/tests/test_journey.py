@@ -37,9 +37,14 @@ def test_hospital_workflow(portal,monkeypatch):
     with app.connect() as db:
         assert not db.execute("SELECT name FROM sqlite_master WHERE name IN ('factors','email_checks','verification_mail')").fetchall()
     login(admin,app.ADMIN_USERNAME,new)
+    for reviewer in (admin, actors["head"]):
+        assert [a["username"] for a in api(reviewer,"state")["pending_accounts"]]==["employee"]
+    for viewer in (actors["other"],actors["risk"]):
+        assert api(viewer,"state")["pending_accounts"]==[]
     assert api(emp,"login",auth,400)["error"]=="account_pending"
     api(actors["other"],"department/approve",dict(username="employee"),403)
     api(actors["head"],"department/approve",dict(username="employee"));api(emp,"login",auth)
+    assert api(admin,"state")["pending_accounts"]==[]
     dt=app.now().strftime("%Y-%m-%dT%H:%M")
     body={"1":dict(date=dt,discovery=dt,location="A",reporting=deps[0],responding=deps[1]),"3":{"type":2},"4":{"description":"private narrative"},"5":dict(anonymous=False,name="Test",mobile="0532146780",email="test@hhc.med.sa")}
     rid=api(emp,"create",body)["id"]

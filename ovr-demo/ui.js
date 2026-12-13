@@ -124,6 +124,13 @@ function render() {
   accountButton.setAttribute("aria-controls","account-menu");
   const canReview=loggedIn && !state.profile.needs_setup && ["manager","admin"].includes(state.profile.role);
   const pendingCount=state.pending_accounts?.length||0;
+  if(canReview && pendingCount){
+    const badge=document.createElement("span");
+    badge.className="pending-account-badge";
+    badge.textContent=pendingCount;
+    accountButton.append(" ",badge);
+    accountButton.setAttribute("aria-label",t("حسابي، طلبات بانتظار الاعتماد","My account, pending registrations")+" ("+pendingCount+")");
+  } else accountButton.removeAttribute("aria-label");
   accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+
     button(t("حسابي","My account"),"open-account","outline")+
     (canReview?button(t("طلبات التسجيل","Registration requests")+(pendingCount?" ("+pendingCount+")":""),"open-registrations","outline"):"")+
@@ -500,7 +507,8 @@ function departmentOptions(choices, render, current=null) {
   const ids=schema.departments;
   const selectable=Array.isArray(ids)?ids:choices.map((_,i)=>i);
   const indices=current!=null && !selectable.includes(current)?[...selectable,current]:selectable;
-  return indices.map(i=>render(choices[i],i)).join("");
+  const collator=new Intl.Collator(lang?"en":"ar",{sensitivity:"base",numeric:true});
+  return [...indices].sort((a,b)=>collator.compare(tr(choices[a]),tr(choices[b])) || a-b).map(i=>render(choices[i],i)).join("");
 }
 function registrationRoles() {
   return {reporter:t("موظف","Employee"),manager:t("رئيس قسم","Department head"),risk:t("إدارة المخاطر","Risk Management")};
@@ -517,19 +525,27 @@ function register() {
     '<p class="muted">'+t("تسجل الدخول بالجزء اللي قبل @ فقط.","Sign in using only the part before @.")+'</p>'+
     '<label>'+t("الدور المطلوب","Requested role")+'<select id="registration-role" name="role" required><option value="">'+t("اختر الدور","Select role")+'</option>'+
     Object.entries(registrationRoles()).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join("")+'</select></label>'+
-    '<label>'+t("القسم","Department")+'<select name="department" required><option value="">'+t("اختر القسم","Select department")+'</option>'+
-    departmentOptions(departments,(dept,i)=>'<option value="'+i+'">'+esc(tr(dept))+'</option>')+'</select></label>'+
+    '<fieldset id="registration-department"><legend>'+t("القسم","Department")+'</legend>'+
+    departmentPicker(departments,"department",t("القسم","Department"),false,null)+'</fieldset>'+
     reporterContactFields()+
     '<label>'+t("كلمة المرور","Password")+'<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>'+
     '<button type="submit">'+t("إنشاء حساب","Create account")+'</button></form></section>';
+  bindDepartmentPickers(document.querySelector("#register-form"));
   on("registration-role","change",e=>{
-    const department=e.target.form.elements.department;
+    const department=document.querySelector("#registration-department");
     department.disabled=e.target.value==="risk";
-    department.closest("label").hidden=department.disabled;
+    department.hidden=department.disabled;
   });
   on("register-form","submit",async e=>{
     e.preventDefault();
     const values=new FormData(e.target);
+    if(values.get("role")!=="risk" && !values.has("department")){
+      const picker=e.target.querySelector(".department-picker");
+      picker.open=true;
+      picker.querySelector("[data-department-search]").focus();
+      notice(t("اختر القسم لإكمال التسجيل.","Select a department to complete registration."));
+      return;
+    }
     const submit=e.target.querySelector('button[type="submit"]');
     submit.disabled=true;
     try {
@@ -706,6 +722,15 @@ function collect(form) {
   }
   return data;
 }
+function departmentPicker(choices,name,label,multi,v,attr=""){
+    const search=esc(t("ابحث في الأقسام","Search departments"));
+    return '<details class="department-picker"><summary aria-label="'+label+'"><span data-department-caption></span></summary>'+
+      '<div class="department-menu"><input type="search" data-department-search aria-label="'+search+'" placeholder="'+search+'">'+
+      '<div class="department-options">'+departmentOptions(choices,(pair,i)=>'<label data-department-option data-search="'+esc(pair.join(" "))+'"><input'+attr+
+      ' name="'+name+'" type="'+(multi?"checkbox":"radio")+'" value="'+i+'"'+
+      ((multi?(v||[]).includes(i):v===i)?' checked':'')+'><span>'+esc(tr(pair))+'</span></label>')+
+      '</div><p data-department-empty hidden>'+t("لا توجد أقسام مطابقة","No matching departments")+'</p></div></details>';
+}
 function fieldHTML(n,f,v) {
   const name=n+"."+f.key;
   const label=esc(tr(f.label));
@@ -713,13 +738,7 @@ function fieldHTML(n,f,v) {
   let control;
   if (n===1 && ["reporting","responding","involved"].includes(f.key)) {
     const multi=f.kind==="multi";
-    const search=esc(t("ابحث في الأقسام","Search departments"));
-    control='<details class="department-picker"><summary aria-label="'+label+'"><span data-department-caption></span></summary>'+
-      '<div class="department-menu"><input type="search" data-department-search aria-label="'+search+'" placeholder="'+search+'">'+
-      '<div class="department-options">'+departmentOptions(f.choices,(pair,i)=>'<label data-department-option><input'+attr+
-      ' name="'+name+'" type="'+(multi?"checkbox":"radio")+'" value="'+i+'"'+
-      ((multi?(v||[]).includes(i):v===i)?' checked':'')+'><span>'+esc(tr(pair))+'</span></label>')+
-      '</div><p data-department-empty hidden>'+t("لا توجد أقسام مطابقة","No matching departments")+'</p></div></details>';
+    control=departmentPicker(f.choices,name,label,multi,v,attr);
   } else if (f.kind==="multi" || f.kind==="check") {
     const list=f.kind==="multi" ? f.choices : [f.label];
     control='<div class="options">'+list.map((p,i)=>'<label data-option="'+i+'"><input type="checkbox"'+attr+' value="'+i+'"'+ ((f.kind==="check" ? v===true : (v||[]).includes(i)) ? " checked" : "")+'> '+esc(tr(p))+'</label>').join("")+'</div>';
@@ -755,6 +774,40 @@ function formHTML(numbers, values, label, numbered=true) {
     (n===5?'<p class="wide muted">'+t("عند اختيار إخفاء الهوية، تُحجب بيانات تواصلك عن الأقسام. تستطيع إدارة المخاطر إظهارها عند مراجعة البلاغ أو الحاجة إلى التواصل معك.","If you hide your identity, departments cannot see your contact details. Risk Management can reveal them when reviewing your report or contacting you.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
     (n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
     (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
+}
+function bindDepartmentPickers(form){
+  const normalize=value=>value.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase();
+  for (const picker of form.querySelectorAll(".department-picker")) {
+    const search=picker.querySelector("[data-department-search]");
+    const caption=picker.querySelector("[data-department-caption]");
+    const options=[...picker.querySelectorAll("[data-department-option]")];
+    const updateCaption=()=>{
+      const names=options.filter(option=>option.querySelector("input").checked).map(option=>option.querySelector("span").textContent);
+      caption.textContent=names.join(t("، ",", "))||t("اختر القسم","Select department");
+    };
+    const filter=()=>{
+      const query=normalize(search.value.trim());
+      let count=0;
+      for (const option of options) {
+        option.hidden=!normalize(option.dataset.search).includes(query);
+        if (!option.hidden) count++;
+      }
+      picker.querySelector("[data-department-empty]").hidden=Boolean(count);
+    };
+    search.addEventListener("input",filter);
+    search.addEventListener("keydown",e=>{if(e.key==="Enter")e.preventDefault();});
+    picker.addEventListener("toggle",()=>{if(picker.open)search.focus();else {search.value="";filter();}});
+    picker.addEventListener("change",e=>{
+      updateCaption();
+      if (e.target.type==="radio") {picker.open=false;picker.querySelector("summary").focus();}
+    });
+    for (const option of options) option.querySelector("input").addEventListener("invalid",()=>{
+      picker.open=true;
+      search.value="";
+      filter();
+    });
+    updateCaption();
+  }
 }
 function configureForm(submit) {
   const form=document.querySelector("#ovr-form");
@@ -816,37 +869,7 @@ function configureForm(submit) {
     container.querySelector('[data-time-part="time"]').value=time;
     syncTime(container);
   }));
-  for (const picker of form.querySelectorAll(".department-picker")) {
-    const search=picker.querySelector("[data-department-search]");
-    const caption=picker.querySelector("[data-department-caption]");
-    const options=[...picker.querySelectorAll("[data-department-option]")];
-    const updateCaption=()=>{
-      const names=options.filter(option=>option.querySelector("input").checked).map(option=>option.querySelector("span").textContent);
-      caption.textContent=names.join(t("، ",", "))||t("اختر القسم","Select department");
-    };
-    const filter=()=>{
-      const query=search.value.trim().toLowerCase();
-      let count=0;
-      for (const option of options) {
-        option.hidden=!option.textContent.toLowerCase().includes(query);
-        if (!option.hidden) count++;
-      }
-      picker.querySelector("[data-department-empty]").hidden=Boolean(count);
-    };
-    search.addEventListener("input",filter);
-    search.addEventListener("keydown",e=>{if(e.key==="Enter")e.preventDefault();});
-    picker.addEventListener("toggle",()=>{if(picker.open)search.focus();else {search.value="";filter();}});
-    picker.addEventListener("change",e=>{
-      updateCaption();
-      if (e.target.type==="radio") {picker.open=false;picker.querySelector("summary").focus();}
-    });
-    for (const option of options) option.querySelector("input").addEventListener("invalid",()=>{
-      picker.open=true;
-      search.value="";
-      filter();
-    });
-    updateCaption();
-  }
+  bindDepartmentPickers(form);
   form.addEventListener("change",sync);
   form.addEventListener("input",e=>{
     if(e.target.dataset.field?.endsWith(".comments")) sync();
@@ -1159,7 +1182,7 @@ on("language","click",()=>{
 })();
 setInterval(async ()=>{
   try {
-    if (current==="home" && ["risk","admin"].includes(state?.profile?.role) && !document.activeElement?.closest("button, input, select, textarea")) await refresh();
+    if (current==="home" && !document.querySelector("dialog[open], #account-menu:not([hidden])") && ["risk","admin","manager"].includes(state?.profile?.role) && !document.activeElement?.closest("button, input, select, textarea")) await refresh();
     if (current==="detail" && !activeAction && !document.querySelector("dialog[open]") && selected?.role==="risk") await openReport(tracking.id,tracking.token);
   } catch { /* The next refresh can recover the dashboard. */ }
 },30000);

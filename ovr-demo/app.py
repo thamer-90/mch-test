@@ -170,6 +170,21 @@ def init():
                 else:
                     db.execute("UPDATE departments SET ar=?,en=?,active=1,position=? WHERE id=?",(ar,en,position,match["id"]))
             db.execute("INSERT INTO directory_migrations VALUES (?)",(version,))
+        directory_update = "mch-quality-and-networking-v1"
+        if not db.execute("SELECT 1 FROM directory_migrations WHERE version=?", (directory_update,)).fetchone():
+            db.execute("UPDATE departments SET ar='إدارة الجودة' WHERE ar='إدارة الجودة (مدير النظام)'")
+            db.execute("UPDATE departments SET en='Quality Management' WHERE en IN (?,?)",
+                       ("Quality Managemnet (System Admin)", "Quality Management (System Admin)"))
+            support = db.execute(
+                "SELECT id FROM departments WHERE ar=? OR en=? COLLATE NOCASE ORDER BY active DESC,id LIMIT 1",
+                ("الدعم الفني والشبكات", "Technical Support and Networking")
+            ).fetchone()
+            labels = ("الدعم الفني والشبكات", "Technical Support and Networking")
+            if support:
+                db.execute("UPDATE departments SET ar=?,en=?,active=1 WHERE id=?", (*labels, support[0]))
+            else:
+                db.execute("INSERT INTO departments(ar,en,active,position) SELECT ?,?,1,coalesce(max(position),0)+1 FROM departments", labels)
+            db.execute("INSERT INTO directory_migrations VALUES (?)", (directory_update,))
         for table in ("mail_queue",):
             if "failed" not in {r["name"] for r in db.execute("PRAGMA table_info("+table+")")}:
                 db.execute("ALTER TABLE "+table+" ADD COLUMN failed INTEGER NOT NULL DEFAULT 0")
