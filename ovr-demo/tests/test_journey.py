@@ -54,8 +54,12 @@ def test_hospital_workflow(portal,monkeypatch):
     captured=[]
     monkeypatch.setattr(app,"deliver_mail",lambda address,report,body:captured.append((address,report,body)))
     rid=api(emp,"create",body)["id"]
-    for path in ("report","action","reporter-details"):api(admin,path,dict(id=rid),403)
-    assert set(api(admin,"state")["reports"][0])=={"id","stage","created","closed_at"}
+    for path in ("action","reporter-details"):api(admin,path,dict(id=rid),403)
+    assert api(admin,"report",dict(id=rid))["sections"]["4"]["description"]=="private narrative"
+    assert api(admin,"report",dict(id=rid))["actions"]==[]
+    assert api(admin,"state")["reports"][0]["reporting"]==deps[0]
+    assert api(admin,"state")["stats"] and api(actors["risk"],"state")["stats"] is None
+    assert api(admin,"export-event",{})["ok"]
     assert "private narrative" not in json.dumps(api(actors["risk"],"state"))
     for name,action in (("risk","route"),("head","assess"),("risk","review"),("other","respond"),("emp","reporter-feedback"),("head","manager-feedback"),("risk","close")):
         c=actors[name];report=api(c,"report",dict(id=rid))
@@ -105,6 +109,8 @@ def test_hospital_workflow(portal,monkeypatch):
     guest=client();ref=api(guest,"create",body)
     with app.connect() as db:
         assert [r[0] for r in db.execute("SELECT stage FROM mail_queue WHERE report=?",(ref["id"],))]==["intake"]*4
+    assert api(admin,"report",{"id":ref["id"]})["sections"]["5"]=={"anonymous":True}
+    api(admin,"reporter-details",{"id":ref["id"]},403)
     assert api(guest,"report",ref)["sections"]=={}
     for target in (ref["id"],"OVR-missing"):
         assert api(guest,"report",dict(id=target,token="wrong"),404)=={"error":"missing"}

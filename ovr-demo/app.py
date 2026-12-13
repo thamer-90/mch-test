@@ -36,7 +36,7 @@ ADMIN_USERNAME = os.getenv("OVR_ADMIN_USERNAME","ovr-admin").lower()
 ACCOUNT_STATES = ("pending", "active", "disabled")
 ROLES = {ADMIN_ACCOUNT: None}
 USERNAMES = {ADMIN_USERNAME: ADMIN_ACCOUNT}
-ACCOUNT_NAMES = {ADMIN_ACCOUNT: ("مسؤول النظام", "System Administrator")}
+ACCOUNT_NAMES = {ADMIN_ACCOUNT: ("مدير الجودة", "Quality Director")}
 
 ACTIONS = {
     "assess": ("assessment", "manager", (7, 8, 9, 12), "review"),
@@ -521,7 +521,7 @@ def deadlines(s, timeline):
 
 def access(row, s, account, token, role, department, verified=False):
     if role == "admin":
-        return None
+        return "admin"
     if verified or matches_tracking_key(row["token"], token):
         return "owner"
     if account and row["owner"] == account:
@@ -570,8 +570,8 @@ def actions_for(row, s, role, timeline):
 
 
 def view(row, s, role, timeline):
-    if role=="admin": raise PermissionError()
     permitted = {
+        "admin": range(1,17),
         "risk": range(1,17),
 
         "manager": (1,2,3,4,6,7,8,9,10,11,12,13,15),
@@ -581,13 +581,13 @@ def view(row, s, role, timeline):
     visible = {str(n): s[str(n)] for n in permitted if str(n) in s}
     if row["token"] and "5" in visible:
         visible["5"] = {"anonymous":True}
-    if role != "risk" and "14" in visible:
+    if role not in ("admin","risk") and "14" in visible:
         visible["14"] = {k:v for k,v in visible["14"].items() if k in ("shared","satisfied","comments")}
-    if role != "risk" and "11" in visible:
+    if role not in ("admin","risk") and "11" in visible:
         visible["11"] = {k:v for k,v in visible["11"].items() if k != "reply"}
     if role == "owner" and row["stage"] in ("feedback", "closed") and s.get("11", {}).get("reply"):
         visible["11"] = {"reply":s["11"]["reply"]}
-    if role == "risk" and "11" in visible:
+    if role in ("admin","risk") and "11" in visible:
         checks = {"receipt":"received_24h", "response":"received_10d", "feedback":"sent_2d"}
         unit = {"closed":0 if row["stage"] == "closed" else 1, **visible["11"]}
         if row["stage"] == "closed":
@@ -977,7 +977,7 @@ class Handler(BaseHTTPRequestHandler):
             events=[dict(r) for r in db.execute("SELECT * FROM security_events WHERE id>? ORDER BY id LIMIT 200",(after,))]
             if after==0: ledger.append(db,account,account_role,"audit.export")
             return dict(events=events)
-        if account_role=="admin" and self.path in ("/api/report","/api/action","/api/create","/api/reporter-details","/api/owner-flags"):
+        if account_role=="admin" and self.path in ("/api/action","/api/create","/api/reporter-details","/api/owner-flags"):
             raise PermissionError()
         needs_setup = account == ADMIN_ACCOUNT and account_password is None
         if needs_setup and self.path not in ("/api/state", "/api/admin/password"):
@@ -1034,10 +1034,6 @@ class Handler(BaseHTTPRequestHandler):
             rows,cursor = listing.page(db,account_role,account,department,getattr(self,"query",{})) if account and not needs_setup else ([],None)
             reports = []
             for row in rows:
-                if account_role=="admin":
-                    timeline=json.loads(row["timeline"])
-                    reports.append(dict(id=row["id"],stage=row["stage"],created=timeline["create"],closed_at=timeline.get("close")))
-                    continue
                 timeline=json.loads(row["timeline"])
                 sections={"1":{"reporting":row["reporting"],"responding":row["responding"]}}
                 if row["impact"] is not None and row["likelihood"] is not None:
@@ -1047,14 +1043,14 @@ class Handler(BaseHTTPRequestHandler):
                 if row["has_manager_feedback"]: sections["15"]={"shared":row["manager_shared"]}
                 role=access(row,sections,account,None,account_role,department)
                 if role:
-                    can_assess=role in ("risk","manager")
+                    can_assess=role in ("risk","manager","admin")
                     reports.append(dict(id=row["id"],stage=row["stage"],created=timeline["create"],closed_at=timeline.get("close"),
                         actions=actions_for(row,sections,role,timeline),score=score(sections) if can_assess else None,
                         deadlines=deadlines(sections,timeline) if can_assess and row["stage"]!="returned" else {},
-                        reporting=row["reporting"],categories=json.loads(row["categories"] or "[]") if role=="risk" else [],
+                        reporting=row["reporting"],categories=json.loads(row["categories"] or "[]") if role=="admin" else [],
                         flagged=bool(row["flagged"]) if role=="risk" else False))
             stats = None
-            if account_role == "risk":
+            if account_role == "admin":
                 stats = dict(depts=Counter(r["reporting"] for r in reports),
                              categories=Counter(c for r in reports for c in r["categories"]))
             pending = []
@@ -1068,7 +1064,7 @@ class Handler(BaseHTTPRequestHandler):
             raise LookupError()
         at = now().isoformat()
         if self.path == "/api/export-event":
-            if account_role!="risk": raise PermissionError()
+            if account_role not in ("risk","admin"): raise PermissionError()
             return dict(ok=True)
         if self.path == "/api/profile/password":
             if not registered or account_role == "admin":
@@ -1153,9 +1149,10 @@ class Handler(BaseHTTPRequestHandler):
             result = view(row,s,role,timeline)
             if account is None:
                 result["sections"] = {n:unit for n,unit in result["sections"].items() if n in ("11","13","14","16")}
-            if role == "risk":
+            if role in ("admin","risk"):
                 flag = db.execute("SELECT kind,reason,original,flagged_owner IS NOT NULL AS mark_owner FROM report_flags WHERE report=?", (identifier,)).fetchone()
                 result["flag"] = dict(flag) if flag else None
+            if role == "risk":
                 result["can_flag_owner"] = bool(row["owner"])
                 result["owner_flag_count"] = db.execute("SELECT COUNT(*) FROM report_flags WHERE flagged_owner=?", (row["owner"],)).fetchone()[0]
             return result

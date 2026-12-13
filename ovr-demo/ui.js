@@ -176,7 +176,7 @@ function render() {
   else if(state.profile?.role==="admin" && current==="admin-departments") departmentAdmin();
   else if(current==="registrations" && ["admin","manager"].includes(state.profile?.role)) registrations();
   else if (current==="account" && loggedIn) myAccount();
-  else if(state.profile?.role==="admin" && ["admin-reports","reports-register"].includes(current)) adminMetadata();
+  else if(state.profile?.role==="admin" && ["reports-register","quality-results"].includes(current)) reportRegister();
   else if(current==="reports-register" && ["risk","admin"].includes(state.profile?.role)) reportRegister();
   else if (loggedIn) overview();
   else login();
@@ -189,7 +189,7 @@ function render() {
 }
 function roleLabel() {
   const role=state.profile.role;
-  if(role==="admin") return t("مسؤول النظام","System Administrator");
+  if(role==="admin") return t("مدير الجودة","Quality Director");
   if(role==="risk") return t("إدارة المخاطر","Risk Management");
   const department=tr(field(1,"reporting").choices[state.profile.department]);
   const unit=department.replace(/\s*\(مدير النظام\)\s*$/,"").replace(/\s*\(System Admin\)\s*$/i,"");
@@ -299,9 +299,69 @@ function registrations(){
     }finally{controls.forEach(b=>b.disabled=false);}
   })));
 }
+let qualityResults=[];
+const qualityFilters={department:"",period:"",stage:""};
+function qualityDashboard(){
+  const page=document.querySelector("#page");
+  const departments=field(1,"reporting").choices;
+  const cats=field(10,"category").choices;
+  const ids=[...new Set([...schema.departments,...state.reports.map(r=>r.reporting)])].filter(i=>departments[i]);
+  ids.sort((a,b)=>tr(departments[a]).localeCompare(tr(departments[b]),lang?"en":"ar"));
+  const choices=(entries,first)=>'<option value="">'+first+'</option>'+entries.map(([key,label])=>'<option value="'+esc(key)+'">'+esc(label)+'</option>').join("");
+  const pick=(key,label,options)=>'<label>'+label+'<select id="q-'+key+'">'+options+'</select></label>';
+  const box=document.createElement("section");
+  box.className="quality-board";
+  page.querySelector(".admin-tiles").before(box);
+  box.innerHTML='<div class="quality-heading"><h2>'+t("لوحة أداء الجودة","Quality performance")+'</h2><button class="outline" id="q-open">'+t("عرض السجل المحدد","View matching reports")+'</button></div><div class="quality-controls">'+
+    pick("period",t("فترة رفع البلاغ","Submission period"),choices([["30",t("آخر ٣٠ يومًا","Last 30 days")],["90",t("آخر ٩٠ يومًا","Last 90 days")]],t("كل الفترات","All time")))+
+    pick("department",t("القسم المُبلّغ","Reporting department"),choices(ids.map(id=>[id,tr(departments[id])]),t("كل الأقسام","All departments")))+
+    pick("stage",t("مرحلة البلاغ","Report stage"),choices(Object.entries(stages).map(([k,v])=>[k,tr(v)]),t("كل المراحل","All stages")))+'</div><div id="q-cards" class="quality-cards"></div><div id="q-charts" class="quality-charts"></div>';
+  const open=rows=>{qualityResults=rows;current="quality-results";render();};
+  let filtered=[];
+  const redraw=()=>{
+    const cutoff=Date.now()-Number(qualityFilters.period)*86400000;
+    filtered=state.reports.filter(r=>(!qualityFilters.period||Date.parse(r.created)>=cutoff) &&
+      (!qualityFilters.department||String(r.reporting)===qualityFilters.department) && (!qualityFilters.stage||r.stage===qualityFilters.stage));
+    const closed=filtered.filter(r=>r.stage==="closed");
+    const measured=filtered.filter(r=>["met","late","overdue"].includes(r.deadlines?.receipt?.state));
+    const met=measured.filter(r=>r.deadlines.receipt.state==="met");
+    const late=filtered.filter(r=>!["closed","returned"].includes(r.stage)&&Object.values(r.deadlines||{}).some(d=>d.state==="overdue"));
+    const percent=(n,total)=>total?Math.round(n*100/total)+"%":"—";
+    const cards=[[t("إجمالي البلاغات","Total reports"),filtered.length,filtered],[t("نسبة البلاغات المغلقة","Closure rate"),percent(closed.length,filtered.length),closed],
+      [t("الالتزام بمهلة الاستلام","On-time receipt"),percent(met.length,measured.length),met],[t("متأخرة حاليًا","Currently overdue"),late.length,late]];
+    box.querySelector("#q-cards").innerHTML=cards.map(([label,value],i)=>'<button class="quality-card" id="q-card-'+i+'"><span>'+label+'</span><strong dir="ltr">'+value+'</strong></button>').join("");
+    cards.forEach((c,i)=>on("q-card-"+i,"click",()=>open(c[2])));
+    const charts=box.querySelector("#q-charts");charts.replaceChildren();
+    function chart(title,keys,label){
+      const groups=new Map();
+      for(const r of filtered)for(const k of new Set(keys(r))){
+        if(!groups.has(k)) groups.set(k,[]);
+        groups.get(k).push(r);
+      }
+      const top=[...groups].sort((a,b)=>b[1].length-a[1].length).slice(0,5);
+      const panel=document.createElement("section");panel.className="quality-chart";
+      panel.innerHTML='<h3>'+title+'</h3>'+(top.length?"":'<p class="muted">'+t("لا توجد بيانات للفترة المحددة","No data for this selection")+'</p>');
+      for(const [k,rows] of top){
+        const item=document.createElement("button");item.className="quality-bar";
+        item.innerHTML='<span>'+esc(label(k))+'</span><b>'+rows.length+'</b><progress value="'+rows.length+'" max="'+top[0][1].length+'"></progress>';
+        item.onclick=()=>open(rows);panel.append(item);
+      }
+      charts.append(panel);
+    }
+    chart(t("الأقسام الأكثر إبلاغًا","Top reporting departments"),r=>[r.reporting],k=>tr(departments[k]));
+    chart(t("تصنيفات الحوادث الأكثر تكرارًا","Most frequent event categories"),r=>r.categories||[],k=>cats[k]?tr(cats[k]):"—");
+  };
+  for(const key of Object.keys(qualityFilters)){
+    const select=box.querySelector("#q-"+key);select.value=qualityFilters[key];
+    select.onchange=()=>{qualityFilters[key]=select.value;redraw();};
+  }
+  on("q-open","click",()=>open(filtered));redraw();
+}
+
 function adminHome(){
   const tiles=[["admin-departments",t("تعديل الأقسام","Manage departments")],["admin-users",t("تعديل المستخدمين","Manage users")],["reports-register",t("التقارير","Reports")],["admin-reports",t("البلاغات","Incident inbox")]];
   document.getElementById("page").innerHTML=profile(state.account)+'<nav class="admin-tiles">'+tiles.map(([id,label],i)=>'<button class="admin-tile" id="'+id+'"><span aria-hidden="true">'+'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+["M3 21h18M5 21V5l9-2v18m0-13h5v13M8 8h2m-2 4h2m-2 4h2","M16 21v-2a5 5 0 0 0-5-5H8a5 5 0 0 0-5 5v2m16-7a5 5 0 0 1 3 5M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm4-4a4 4 0 0 1 0 8","M4 3v17h17M8 16v-4m5 4V7m5 9v-6","M3 14l3-9h12l3 9v5H3Zm0 0h6l1 2h4l1-2h6"][i]+'"/></svg>'+'</span><strong>'+esc(label)+'</strong></button>').join("")+'</nav>';
+  qualityDashboard();
   tiles.forEach(([id])=>on(id,"click",()=>{current=id;render();}));
 }
 function directoryPage(items,offset,draw){
@@ -624,22 +684,16 @@ function downloadRegister(rows) {
   link.href=URL.createObjectURL(new Blob(parts,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
   link.download="OVR-reports.xlsx";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
-function adminMetadata(){
-  const headers=[t("رقم البلاغ","Report"),t("المرحلة","Stage"),t("تاريخ الرفع","Submitted"),t("تاريخ الإغلاق","Closed")];
-  const rows=state.reports.map(r=>[r.id,tr(stages[r.stage]),dateTime(r.created),r.closed_at?dateTime(r.closed_at):"—"]);
-  document.querySelector("#page").innerHTML=heading(t("سجل البلاغات","Report metadata"),"")+
-    '<section class="panel"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+
-    rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table></section>';
-}
 function reportRegister(){
+  const source=current==="quality-results"?qualityResults:state.reports;
   const headers=[t("رقم البلاغ","Report number"),t("القسم المُبلّغ","Reporting department"),t("مستوى خطورة الحادثة","Incident Risk Level"),t("حالة البلاغ","Report status"),t("تاريخ رفع البلاغ","Submission date"),t("تاريخ إغلاق البلاغ","Closure date")];
   const page=document.querySelector("#page");
-  page.innerHTML=heading(t("التقارير","Reports"),"")+'<section class="panel"><div class="admin-filters"><label>'+t("رقم البلاغ","Report number")+'<input id="find-report" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input type="date" id="from-date"></label><label>'+t("إلى","Through")+'<input type="date" id="to-date"></label><label>'+headers[3]+'<select id="stage-filter"><option value="">'+t("الكل","All")+'</option>'+Object.entries(stages).map(([key,name])=>'<option value="'+key+'">'+esc(tr(name))+'</option>').join("")+'</select></label></div>'+button(t("تنزيل Excel","Download Excel"),"export-register")+'<div class="report-register" id="register-table"></div></section>';
+  page.innerHTML=heading(t("التقارير","Reports"),"")+'<section class="panel"><div class="admin-filters"><label>'+t("رقم البلاغ","Report number")+'<input id="find-report" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input type="date" id="from-date"></label><label>'+t("إلى","Through")+'<input type="date" id="to-date"></label><label>'+headers[3]+'<select id="stage-filter"><option value="">'+t("الكل","All")+'</option>'+Object.entries(stages).map(([key,name])=>'<option value="'+key+'">'+esc(tr(name))+'</option>').join("")+'</select></label></div>'+button(t("تنزيل Excel","Download Excel"),"export-register")+button(t("طباعة / حفظ PDF","Print / Save PDF"),"pdf-register","outline")+'<div class="report-register" id="register-table"></div></section>';
   const date=value=>value?new Date(Date.parse(value)+10800000).toISOString().slice(0,10):"";
   const val=id=>page.querySelector("#"+id).value;
   let rows=[];
   const draw=()=>{
-    const results=state.reports.filter(r=>{
+    const results=source.filter(r=>{
       const day=date(r.created);
       return r.id.toLowerCase().includes(val("find-report").trim().toLowerCase()) && (!val("stage-filter")||r.stage===val("stage-filter")) && (!val("from-date")||day>=val("from-date")) && (!val("to-date")||day<=val("to-date"));
     });
@@ -648,39 +702,36 @@ function reportRegister(){
     results.forEach((r,i)=>on("register-"+i,"click",()=>openReport(r.id)));
   };
   page.querySelector(".admin-filters").addEventListener("input",draw);
+  on("pdf-register","click",async ()=>{
+    await api("export-event",{});
+    const doc=document.createElement("article");doc.className="ovr-print-document";
+    doc.innerHTML='<div class="ovr-document-masthead"><img src="/logo.png" alt=""><strong>'+esc(facilityLabel())+'</strong></div><h1>'+t("سجل البلاغات","Incident register")+'</h1><table><thead><tr>'+headers.map(v=>'<th>'+esc(v)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table>';
+    page.querySelector(".ovr-print-document")?.remove();page.append(doc);
+    window.print();
+  });
   on("export-register","click",async ()=>{await api("export-event",{});downloadRegister([headers,...rows]);});
   draw();
 }
 function overview() {
   const reports = [...state.reports].sort((a,b)=>Date.parse(b.created)-Date.parse(a.created));
   const flagged = reports.filter(r=>Object.values(r.deadlines).some(d=>d.state==="overdue"));
-  const depts = field(1,"reporting").choices, categories = field(10,"category").choices;
-  const chart = (title, counts, labels) => {
-    const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,5);
-    return '<section class="panel"><h2>' + title + '</h2>' + (sorted.length ? sorted.map(([i,count])=>'<div class="graph"><span>' + esc(tr(labels[i])) + '</span><meter min="0" max="' + sorted[0][1] + '" value="' + count + '"></meter><strong>' + count + '</strong></div>').join("") : '<p class="muted">'+t("لا توجد بيانات بعد","No data yet")+'</p>') + '</section>';
-  };
+  const depts=field(1,"reporting").choices;
   const needsAction=report=>!report.flagged && report.actions.length>0;
   const groups=[
     ["all",t("كل البلاغات","All reports"),reports],
-    ["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(needsAction)],
+    ...(state.profile.role==="admin"?[]:[["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(needsAction)]]),
     ["open",t("قيد المتابعة","In progress"),reports.filter(r=>!["closed","returned"].includes(r.stage))],
     ["closed",t("المغلقة","Closed"),reports.filter(r=>r.stage==="closed")]
   ];
-  if (state.stats) groups.push(["late",t("تجاوزت المهلة","Overdue"),flagged]);
+  if (state.profile.role==="risk") groups.push(["late",t("تجاوزت المهلة","Overdue"),flagged]);
   groups.push(["returned",t("مسترجع","Returned"),reports.filter(r=>r.stage==="returned")]);
-  const all=current==="all-reports";
-  if(state.stats) groups.push(["flagged",t("بلاغات موسومة","Flagged reports"),reports.filter(r=>r.flagged)]);
-  const timed=reports.map(r=>r.deadlines?.receipt?.state).filter(value=>["met","late","overdue"].includes(value));
-  const rate=(n,d)=>d?Math.round(100*n/d)+"%":"—";
-  const metrics=[[t("نسبة البلاغات المغلقة","Report closure rate"),rate(reports.filter(r=>r.stage==="closed").length,reports.length)],
-    [t("الالتزام بمهلة الاستلام","On-time receipt rate"),rate(timed.filter(v=>v==="met").length,timed.length)],
-    [t("متأخرة حاليًا","Currently overdue"),reports.filter(r=>!["closed","returned"].includes(r.stage)&&flagged.includes(r)).length]];
+  const all=current==="all-reports" || current==="admin-reports";
+  if(state.profile.role==="risk") groups.push(["flagged",t("بلاغات موسومة","Flagged reports"),reports.filter(r=>r.flagged)]);
   const visible=all?(groups.find(([key])=>key===reportFilter)?.[2] ?? reports):reports.slice(0,3);
   document.querySelector("#page").innerHTML=profile(state.account)+
-    '<section class="panel inbox"><div class="inbox-head"><h2>'+(all?t("كل البلاغات","All reports"):t("مؤشرات البلاغات","Report indicators"))+'</h2>'+'<div class="inbox-actions">'+(state.profile?.role==="reporter"?button(t("بلاغ جديد","New report"),"inbox-new"):"")+
+    '<section class="panel inbox"><div class="inbox-head"><h2>'+(all?t("كل البلاغات","All reports"):t("متابعة البلاغات","Report inbox"))+'</h2>'+'<div class="inbox-actions">'+(state.profile?.role==="reporter"?button(t("بلاغ جديد","New report"),"inbox-new"):"")+
     (["risk","admin"].includes(state.profile?.role)?button(t("التقارير","Reports"),"register-reports","outline"):"")+
     '</div></div>'+
-    (!all && state.stats?'<div class="metrics">'+metrics.map(([label,value])=>'<div><strong>'+value+'</strong><span>'+label+'</span></div>').join("")+'</div>':"")+
     '<div class="report-filters" role="group" aria-label="'+t("تصفية البلاغات","Filter reports")+'">'+groups.map(([key,label,items])=>
       '<button type="button" id="filter-'+key+'" aria-pressed="'+(key===reportFilter)+'"><span>'+label+'</span><strong'+(key==="action" && items.length?' class="action-count"':"")+'>'+items.length+'</strong></button>'
     ).join("")+'</div>'+
@@ -690,9 +741,7 @@ function overview() {
       '</b><small>'+esc(tr(depts[r.reporting]))+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
       tr(stages[r.stage])+'</span>'+(needsAction(r)?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
       (flagged.includes(r)?'<span class="pill extreme">'+t("تجاوز المهلة","Overdue")+'</span>':"")+'</span><span class="row-arrow" aria-hidden="true">›</span></button>').join("") :
-      '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>'+
-    (!all && state.stats?'<div class="charts">'+chart(t("الأقسام المُبلّغة الأكثر تكرارًا","Top reporting departments"),state.stats.depts,depts)+
-      chart(t("تصنيفات الأحداث الأكثر تكرارًا","Most common event categories"),state.stats.categories,categories)+'</div>':"");
+      '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>';
   on("all-reports","click",()=>{reportFilter="all";current="all-reports";render();});
   const filterRows=()=>{
     const query=document.getElementById("inbox-query").value.trim().toLowerCase();
