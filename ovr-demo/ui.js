@@ -30,8 +30,6 @@ const errors = {
   email_domain:["اختر نطاق البريد الوظيفي.","Select a work email domain."],
   password_policy:["اختر كلمة مرور من 8 خانات على الأقل، غير شائعة وتختلف عن اسم المستخدم والبريد وكلمة المرور الحالية.","Choose a password of at least 8 characters, different from common passwords, your username, email and current password."],
   username_taken:["اسم المستخدم مستخدم بالفعل.","That username is already taken."],
-  verification_invalid:["رمز التحقق غير صالح.","Invalid verification code."],
-  email_unverified:["يلزم تأكيد البريد أولًا.","Email verification is required."],
   credentials:["اسم المستخدم أو كلمة المرور غير صحيحة.","Incorrect username or password."],
   save_mismatch:["تعذّر تأكيد التعديل. راجع القيم ثم أعد الحفظ.","Could not confirm the change. Review the values and save again."],
   invalid_mobile:["أدخل رقم جوال يبدأ بـ 05 ويتكوّن من 10 أرقام. يجب أن تتنوع الأرقام الثمانية الأخيرة.","Enter a 10-digit mobile number starting with 05. The last eight digits cannot all be identical."],
@@ -205,7 +203,6 @@ function login() {
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
-    '<label><input id="enroll" type="checkbox">'+t("إعداد تطبيق المصادقة","Set up authenticator")+'</label><div id="login-challenge"></div>'+
     '<button type="submit">'+t("دخول","Sign in")+'</button></form>'+button(t("إنشاء حساب","Create account"),"register","outline register-link")+
     '</section></div>';
   on("guest-report","click",()=>{current="new";render();});
@@ -223,19 +220,7 @@ function login() {
     const submit=e.target.querySelector("button");
     submit.disabled=true;
     try {
-      const result=await api("login",{otp:document.querySelector("#otp")?.value,email_code:document.querySelector("#email-code")?.value,enroll:document.querySelector("#enroll").checked,username:document.querySelector("#username").value,password:document.querySelector("#password").value});
-      const challenge=document.querySelector("#login-challenge");
-      if(result.verify_email){
-        challenge.innerHTML='<label>'+t("أدخل الرمز المرسل لبريدك الوظيفي","Enter the code sent to your work email")+'<input id="email-code" dir="ltr" required></label>';return;
-      }
-      if(result.factor_required){
-        challenge.innerHTML=(result.setup_key?'<p>'+t("أضف هذا المفتاح في تطبيق المصادقة","Add this key to your authenticator app")+'</p><code dir="ltr">'+esc(result.setup_key)+'</code>':"")+
-          '<label>'+t("رمز المصادقة أو الاسترداد","Authenticator or recovery code")+'<input id="otp" dir="ltr" autocomplete="one-time-code" required></label>';return;
-      }
-      if(result.recovery_codes){
-        challenge.innerHTML='<p>'+t("احفظ رموز الاسترداد في مكان آمن","Store your recovery codes securely")+'</p><p dir="ltr">'+result.recovery_codes.map(esc).join(" · ")+'</p>'+button(t("متابعة","Continue"),"finish-login");
-        on("finish-login","click",refresh);return;
-      }
+      await api("login",{username:document.querySelector("#username").value,password:document.querySelector("#password").value});
       await refresh();
     } finally { submit.disabled=false; }
   });
@@ -551,7 +536,7 @@ function register() {
       const result=await api("register",{name:values.get("name"),username:values.get("username"),domain:values.get("domain"),role:values.get("role"),department:values.has("department")?Number(values.get("department")):null,password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
       current="home";
       await refresh();
-      if(result.pending) notice(t("سجّل الدخول لتأكيد بريدك الوظيفي، ثم يُحال الطلب للاعتماد.","Sign in to verify your work email. Your request will then be available for approval."));
+      if(result.pending) notice(t("تم إرسال طلب حسابك للاعتماد. يمكنك تسجيل الدخول بعد الموافقة.","Your account request has been submitted for approval. You can sign in once approved."));
     } finally { submit.disabled=false; }
   });
 }

@@ -28,20 +28,6 @@ def test_rotation(tmp_path,monkeypatch):
         assert db.execute("select count(*) from departments").fetchone()[0]>0
     with pytest.raises(storage.sqlite3.DatabaseError):storage.connect(app.DB)
 
-def test_mail_retry_and_code_delivery(tmp_path,monkeypatch):
-    monkeypatch.setattr(app,"DB",tmp_path/"db");app.init()
-    with app.connect() as db:identity.issue_email(db,"a","a@example.invalid")
-    def unreachable(*args):raise OSError("temporary test failure")
-    monkeypatch.setattr(app,"deliver_mail",unreachable)
-    with pytest.raises(OSError):app.process_mail()
-    received=[]
-    monkeypatch.setattr(app,"deliver_mail",lambda recipient,code:received.append((recipient,code)))
-    with app.connect() as db:db.execute("UPDATE verification_mail SET due=0")
-    assert app.process_mail()
-    with app.connect() as db:
-        assert received[0][0]=="a@example.invalid" and identity.verify_email(db,"a",received[0][1])
-        assert not db.execute("select * from verification_mail").fetchall()
-
 def test_no_plaintext_key_fallback(tmp_path,monkeypatch):
     monkeypatch.delenv("OVR_DB_KEY")
     with pytest.raises(RuntimeError):storage.connect(tmp_path/"db")

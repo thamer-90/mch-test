@@ -1,5 +1,5 @@
 import json,secrets,urllib.request as u,urllib.error,http.cookiejar
-import app,pyotp,ledger
+import app,ledger
 from test_http import portal
 
 def test_hospital_workflow(portal,monkeypatch):
@@ -14,28 +14,30 @@ def test_hospital_workflow(portal,monkeypatch):
             return result
     password=secrets.token_hex(12)
     monkeypatch.setenv("OVR_ADMIN_HASH",app.stored_password(password))
-    def enroll(c,username,pw):
-        data=dict(username=username,password=pw)
-        key=api(c,"login",data)["setup_key"]
-        assert api(c,"state")["account"] is None
-        return api(c,"login",dict(**data,otp=pyotp.TOTP(key).now()))["recovery_codes"]
-    admin=client();codes=enroll(admin,app.ADMIN_USERNAME,password)
+    def login(c,username,pw):
+        assert set(api(c,"login",dict(username=username,password=pw)))=={"account"}
+    admin=client();login(admin,app.ADMIN_USERNAME,password)
     new=secrets.token_hex(4)
     api(admin,"admin/password",dict(current=password,password=new))
-    api(admin,"login",dict(username=app.ADMIN_USERNAME,password=new,otp=codes[0]))
+    api(admin,"login",dict(username=app.ADMIN_USERNAME,password=new))
     deps=api(admin,"schema")["departments"]
     actors={}
     for name,role,dept in (("head","manager",deps[0]),("other","manager",deps[1]),("risk","risk",None)):
         api(admin,"admin/accounts",dict(operation="create",username=name,role=role,status="active",department=dept,name=name,domain="moh.gov.sa",password=password))
-        c=actors[name]=client();enroll(c,name,password)
+        c=actors[name]=client();login(c,name,password)
     emp=actors["emp"]=client();auth=dict(username="employee",password=password)
     signup=dict(**auth,name="Employee",department=deps[0],domain="hhc.med.sa")
     assert api(emp,"register",signup)==api(emp,"register",signup)
-    assert api(emp,"login",auth)["verify_email"]
-    api(admin,"department/approve",dict(username="employee"),403)
     with app.connect() as db:
-        code=db.execute("select code from verification_mail").fetchone()[0]
-    assert api(emp,"login",dict(**auth,email_code=code),400)["error"]=="account_pending"
+        for table in ("factors","email_checks","verification_mail"):
+            db.execute("CREATE TABLE "+table+"(account TEXT)")
+            db.execute("INSERT INTO "+table+" VALUES (?)", ("employee",))
+    app.init()
+    app.init()
+    with app.connect() as db:
+        assert not db.execute("SELECT name FROM sqlite_master WHERE name IN ('factors','email_checks','verification_mail')").fetchall()
+    login(admin,app.ADMIN_USERNAME,new)
+    assert api(emp,"login",auth,400)["error"]=="account_pending"
     api(actors["other"],"department/approve",dict(username="employee"),403)
     api(actors["head"],"department/approve",dict(username="employee"));api(emp,"login",auth)
     dt=app.now().strftime("%Y-%m-%dT%H:%M")
