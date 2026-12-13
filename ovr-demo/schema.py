@@ -200,7 +200,7 @@ def feedback(ar,en, signed=True):
 
 SECTIONS = {
  1: section("وقت الحدث وموقعه","Event time and location",field("date","تاريخ ووقت الحدث","Event date and time","datetime-local"),field("discovery","وقت اكتشاف الحدث","Discovery date and time","datetime-local"),field("location","موقع الحدث","Event location"),field("reporting","القسم المُبلّغ","Reporting department","select",DEPTS),field("responding","القسم المعني بالرد","Responding department","select",DEPTS),field("involved","الأقسام الأخرى المعنية","Other involved departments","multi",DEPTS,False)),
- 2: section("بيانات الشخص المعني","Involved person details",field("setting","الصفة","Person type","select",options("منوّم|Inpatient;مراجع|Outpatient;موظف|Employee;زائر|Visitor;أخرى|Other"),False),field("name","اسم الشخص المعني","Involved person’s name",required=False),field("mrn","رقم الملف الطبي","Medical record number","digits",required=False),field("employee_number","الرقم الوظيفي","Employee number","digits",required=False),field("dob","تاريخ الميلاد","Date of birth","date",required=False),field("gender","الجنس","Gender","select",options("ذكر|Male;أنثى|Female"),False)),
+ 2: section("بيانات الشخص المعني","Involved person details",field("setting","الصفة","Person type","select",options("منوّم|Inpatient;مراجع|Outpatient;موظف|Employee;زائر|Visitor;أخرى|Other"),False),field("name","اسم الشخص المعني","Involved person’s name",required=False),field("mrn","رقم الملف الطبي","Medical record number","digits",required=False),field("employee_department","قسم الموظف","Employee department",required=False),field("employee_number","الرقم الوظيفي","Employee number","digits",required=False),field("dob","تاريخ الميلاد","Date of birth","date",required=False),field("gender","الجنس","Gender","select",options("ذكر|Male;أنثى|Female"),False)),
  3: section("نوع البلاغ","Report type",field("type","نوع الحدث","Event type","select",TYPES)),
  4: section("الوصف الموضوعي للحدث","Factual description",field("description","وصف ما حدث","What happened","area"),field("additional","معلومات إضافية","Additional information","area",required=False)),
  5: section("معلومات المُبلّغ","Reporter details",field("anonymous","إبلاغ دون كشف الهوية","Report anonymously","check",required=False),field("name","اسم المُبلّغ","Reporter name"),field("mobile","رقم الجوال","Mobile","digits"),field("email","البريد الإلكتروني","Email","email"),field("title","المسمى الوظيفي","Professional title",required=False)),
@@ -213,6 +213,7 @@ SECTIONS = {
  12: section("مصفوفة المخاطر","Risk matrix",field("impact","الأثر","Impact","select",IMPACT),field("likelihood","الاحتمالية","Likelihood","select",LIKELIHOOD)),
  13: section("خطة منع التكرار","Recurrence prevention plan",field("immediate","الإجراءات الفورية","Immediate actions","area"),field("planned","المتابعة المخططة","Planned follow-up","area"),*sign()),
  14: feedback("مراجعة الرد من المُبلّغ","Reporter feedback",False),
+ 17: section("رفض البلاغ","Report rejection",field("reason","سبب رفض البلاغ","Reason for rejection","area")),
  16: section("إرجاع البلاغ","Return report",field("reason","سبب الإرجاع للمُبلّغ","Reason shown to the reporter","area")),
  15: feedback("مراجعة الرد من المدير المباشر","Direct manager feedback"),
 }

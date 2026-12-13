@@ -23,7 +23,7 @@ def test_hospital_workflow(portal,monkeypatch):
     deps=api(admin,"schema")["departments"]
     actors={}
     for name,role,dept in (("head","manager",deps[0]),("other","manager",deps[1]),("risk","risk",None)):
-        api(admin,"admin/accounts",dict(operation="create",username=name,role=role,status="active",department=dept,name=name,domain="moh.gov.sa",password=password))
+        api(admin,"admin/accounts",dict(operation="create",username=name,role=role,status="active",department=dept,name=name,badge="23456",domain="moh.gov.sa",password=password))
         c=actors[name]=client();login(c,name,password)
     api(admin,"admin/accounts",dict(operation="create",username="riskteam",role="risk",status="active",department=None,name="Risk Team",domain="moh.gov.sa",password=password))
     monkeypatch.setenv("OVR_RISK_LEAD_USERNAMES","risk")
@@ -73,6 +73,8 @@ def test_hospital_workflow(portal,monkeypatch):
         if action=="close":
             api(c,"action",data,400);data["11"]["notes"]="review complete"
         api(c,"action",data)
+    signed=api(actors["risk"],"report",dict(id=rid))["sections"]["8"]
+    assert signed["name"]==signed["signature"]=="head" and signed["badge"]=="23456" and signed["date"]==dt[:10]
     # Deliver only after closure to exercise delayed workers and distinct event snapshots.
     expected={"receipt":{"employee"}, "intake":{"risk","riskteam"}, "assessment":{"head"}, "review":{"risk"},
               "response":{"other"}, "feedback":{"employee","head"}, "ready":{"risk"}, "closed":{"employee","head","other","risk"}}
@@ -114,5 +116,35 @@ def test_hospital_workflow(portal,monkeypatch):
     assert api(guest,"report",ref)["sections"]=={}
     for target in (ref["id"],"OVR-missing"):
         assert api(guest,"report",dict(id=target,token="wrong"),404)=={"error":"missing"}
+    risk=actors["risk"]
+    anon=api(emp,"create",body)["id"]
+    assert anon in [r["id"] for r in api(emp,"state")["reports"]]
+    api(risk,"action",{"id":anon,"action":"return","16":{"reason":"  "}},400)
+    api(risk,"action",{"id":anon,"action":"return","16":{"reason":"Correct the location"}})
+    returned=api(emp,"report",dict(id=anon))
+    assert returned["sections"]["16"]["reason"]=="Correct the location" and returned["actions"]==["resubmit"]
+    api(emp,"action",{"id":anon,"action":"resubmit","1":dict(body["1"],location="Updated ward")})
+    assert api(risk,"report",dict(id=anon))["sections"]["1"]["location"]=="Updated ward"
+    api(risk,"action",dict(id=anon,action="route"))
+    assert "5" not in api(actors["head"],"report",dict(id=anon))["sections"]
+    api(actors["head"],"reporter-details",dict(id=anon),403)
+    assert api(risk,"reporter-details",dict(id=anon))["email"]==body["5"]["email"]
+    api(risk,"action",dict(id=ref["id"],action="return",**{"16":{"reason":"Add a detail"}}))
+    api(guest,"action",dict(**ref,action="resubmit",**{"4":{"description":"Corrected narrative"}}))
+    api(risk,"action",dict(id=ref["id"],action="reject-report"),400)
+    api(risk,"action",dict(id=ref["id"],action="reject-report",**{"17":{"reason":"Duplicate case"}}))
+    assert api(guest,"report",ref)["sections"]["17"]["reason"]=="Duplicate case"
+    assert next(r for r in api(risk,"state")["reports"] if r["id"]==ref["id"])["rejection_reason"]=="Duplicate case"
+    api(guest,"register",dict(signup,username="applicant"))
+    api(actors["head"],"department/reject",dict(username="applicant"),400)
+    api(actors["head"],"department/reject",dict(username="applicant",reason="Wrong unit"))
+    assert api(admin,"rejected-registrations")[0]["reason"]=="Wrong unit"
+    assert api(actors["other"],"rejected-registrations")==[]
+    api(emp,"profile",{"name":"changed"},400)
+    api(admin,"admin/accounts",dict(username="employee",new_username="new.employee",mobile="0532146780",email="updated@moh.gov.sa",title="Nurse",badge="321"))
+    login(emp,"new.employee",password)
+    profile=api(emp,"state")["profile"]
+    assert (profile["email"],profile["badge"],profile["title"])==("updated@moh.gov.sa","321","Nurse")
+    assert anon in [r["id"] for r in api(emp,"state")["reports"]]
     with app.connect() as db:
         assert len(ledger.verify(db))==64

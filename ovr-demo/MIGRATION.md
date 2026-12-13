@@ -89,3 +89,7 @@ python ledger.py archive --destination /secure/audit-segment-001.sqlite3
 عيّن OVR_RISK_LEAD_USERNAMES لأسماء دخول رؤساء إدارة المخاطر المفوضين، مفصولة بفواصل. عند وجود حساب مخاطر نشط واحد يستخدمه النظام تلقائياً. إذا تعددت الحسابات ولم يُحدّد الرئيس فلا تُرسل حصة الرئيس في إشعارات التدقيق وطلب الإغلاق والإغلاق النهائي. يصل إشعار الاستلام الأول إلى حسابات إدارة المخاطر النشطة. اضبط SMTP وعنوان المنصة الرسمي وأرسل بلاغ قبول تشغيلي للتحقق من التسليم لصناديق المستشفى. تتضمن الرسائل رقم البلاغ وحالته ومرحلته والقسم المُبلّغ ووقت الانتقال بتوقيت الرياض. يستخدم المُبلّغ مجهول الهوية قناة التتبع الخاصة به.
 
 يمكن ضبط OVR_QUALITY_CONTACT_EMAIL بالبريد المؤسسي المعتمد لقسم الجودة لعرضه في صفحة «حول الموقع» العامة.
+
+## Account and incident review update
+
+The service adds the staff badge number and the rejected-registration archive on startup. Existing disabled accounts are not classified retrospectively as rejected. New rejections retain the application details and the recorded reason. Populate the employee number on existing department-head accounts before their next signature. A typed signature records the signed-in person's name, badge and Riyadh date at submission. Returning a report keeps its reference and tracking key. A final rejection closes the review path. Guest tracking exposes the return reason and accepts a corrected narrative without disclosing the original clinical record.

@@ -7,14 +7,17 @@ const t = (ar, en) => lang ? en : ar;
 const tr = pair => pair[lang];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const field = (n,k) => schema.sections[n].fields.find(f => f.key === k);
-const actionFields = {assess:[7,8,9,12],review:[10,11],return:[16],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
+const actionFields = {"reject-report":[17],resubmit:[3,2,1,4,6,5],assess:[7,8,9,12],review:[10,11],return:[16],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
 const stages = {
+  rejected:["مرفوض","Rejected"],
   intake:["مراجعة وتدقيق إدارة المخاطر","Risk Management intake"],
   assessment:["التقييم الأولي","Initial assessment"],review:["مراجعة المخاطر","Risk review"],
   response:["خطة منع التكرار","Prevention plan"],
   feedback:["تأكيد مراجعة الرد","Feedback review"],closed:["مغلق","Closed"],returned:["مسترجع","Returned"]
 };
 const actions = {
+  "reject-report":["رفض البلاغ","Reject report"],
+  resubmit:["تعديل البلاغ وإعادة إرساله","Amend and resubmit report"],
   return:["إرجاع البلاغ للمُبلّغ","Return to reporter"],
   route:["إحالة لرئيس القسم بعد التدقيق","Refer to department head after screening"],
   receive:["تأكيد استلام البلاغ","Acknowledge receipt"],assess:["إرسال التقييم","Submit assessment"],
@@ -24,6 +27,7 @@ const actions = {
 };
 const errors = {
   quality_unavailable:["قسم إدارة الجودة غير متاح. تواصل مع مسؤول النظام.","Quality Management is unavailable. Contact the administrator."],
+  signature_badge_missing:["اطلب من مسؤول النظام تسجيل رقمك الوظيفي في حسابك قبل التوقيع.","Ask the administrator to add your employee number before signing."],
   english_name_invalid:["اكتب الاسم الإنجليزي بأحرف لاتينية.","Enter the English spelling using Latin letters."],
   account_has_history:["للحساب سجل بلاغات. عطّله لحفظ تاريخه.","Disable this account to preserve its report history."],
   too_many_requests:["محاولات كثيرة. حاول بعد خمس دقائق.","Too many attempts. Try again in five minutes."],
@@ -137,9 +141,10 @@ function render() {
     accountButton.append(" ",badge);
     accountButton.setAttribute("aria-label",t("حسابي، طلبات بانتظار الاعتماد","My account, pending registrations")+" ("+pendingCount+")");
   } else accountButton.removeAttribute("aria-label");
-  accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+
+  accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+(loggedIn?'<div class="account-menu-person"><strong>'+esc(tr(state.profile.names))+'</strong><small>'+esc(roleLabel())+'</small></div>':"")+
     button(t("حسابي","My account"),"open-account","outline")+
     (canReview?button(t("طلبات التسجيل","Registration requests")+(pendingCount?" ("+pendingCount+")":""),"open-registrations","outline"):"")+
+    (loggedIn?button(t("الطلبات المرفوضة","Rejected requests"),"open-rejected","outline"):"")+
     button(t("تسجيل الخروج","Sign out"),"quick-logout","outline")+'</div>');
   const accountMenu=document.querySelector("#account-menu");
   const allowLeave=()=>current!=="new" || window.confirm(t("مغادرة البلاغ دون حفظ المسودة؟","Leave without saving this draft?"));
@@ -148,6 +153,7 @@ function render() {
     accountButton.setAttribute("aria-expanded",String(!accountMenu.hidden));
   };
   accountMenu.onkeydown=e=>{if(e.key==="Escape"){accountMenu.hidden=true;accountButton.setAttribute("aria-expanded","false");accountButton.focus();}};
+  on("open-rejected","click",async()=>{if(allowLeave()){current="rejected";await refresh();}});
   on("open-registrations","click",async()=>{
     if(!allowLeave())return;
     current="registrations";render();await refresh();
@@ -179,6 +185,7 @@ function render() {
   else if(state.profile?.role==="admin" && (state.profile.needs_setup || current==="admin-users")) administration();
   else if(state.profile?.role==="admin" && current==="home") adminHome();
   else if(state.profile?.role==="admin" && current==="admin-departments") departmentAdmin();
+  else if(current==="rejected" && loggedIn) rejectedRequests();
   else if(current==="registrations" && ["admin","manager"].includes(state.profile?.role)) registrations();
   else if (current==="account" && loggedIn) myAccount();
   else if(state.profile?.role==="admin" && ["reports-register","quality-results"].includes(current)) reportRegister();
@@ -260,8 +267,11 @@ function mobileAttributes(){
 function mobileField(profile={}) {
   return '<label>'+t("رقم الجوال","Mobile number")+'<input name="mobile" '+mobileAttributes()+' value="'+esc(profile.mobile||"")+'"></label>';
 }
+function badgeField(profile={}){
+  return '<label>'+t("الرقم الوظيفي","Employee number")+'<input name="badge" inputmode="numeric" pattern="[0-9]{1,32}" maxlength="32" value="'+esc(profile.badge||"")+'"></label>';
+}
 function reporterContactFields(profile={}) {
-  return mobileField(profile)+'<label>'+t("المسمّى الوظيفي","Job title")+'<input name="title" autocomplete="organization-title" maxlength="120" value="'+esc(profile.title||"")+'"></label>';
+  return badgeField(profile)+mobileField(profile)+'<label>'+t("المسمّى الوظيفي","Job title")+'<input name="title" autocomplete="organization-title" maxlength="120" value="'+esc(profile.title||"")+'"></label>';
 }
 function myAccount() {
   const profile=state.profile;
@@ -270,8 +280,9 @@ function myAccount() {
     '<p>'+t("حسابي","My account")+'</p><h1>'+esc(tr(profile.names))+'</h1><span>'+esc(role)+'</span></div></section>'+
     '<div class="account-layout"><section class="panel account-identity"><h2>'+t("معلومات الحساب","Account information")+'</h2>'+
     '<dl><div><dt>'+t("اسم المستخدم","Username")+'</dt><dd><bdi>'+esc(profile.username)+'</bdi></dd></div>'+
-    (profile.role==="risk" && profile.department!=null?'<div><dt>'+t("القسم","Department")+'</dt><dd>'+esc(tr(field(1,"reporting").choices[profile.department]))+'</dd></div>':"")+
+    (profile.department!=null?'<div><dt>'+t("القسم","Department")+'</dt><dd>'+esc(tr(field(1,"reporting").choices[profile.department]))+'</dd></div>':"")+
     (profile.email?'<div><dt>'+t("البريد الوظيفي","Work email")+'</dt><dd><bdi>'+esc(profile.email)+'</bdi></dd></div>':"")+
+    (profile.badge?'<div><dt>'+t("الرقم الوظيفي","Employee number")+'</dt><dd><bdi>'+esc(profile.badge)+'</bdi></dd></div>':"")+
     (profile.title?'<div><dt>'+t("المسمّى الوظيفي","Job title")+'</dt><dd>'+esc(profile.title)+'</dd></div>':"")+
     '</dl><div class="account-exit">'+button(t("تسجيل الخروج","Sign out"),"logout","outline")+'</div></section>'+
     (profile.can_edit_contact?'<section class="panel account-reporter"><div class="account-reporter-intro">'+
@@ -309,15 +320,41 @@ function registrations(){
   }).join("");
   document.getElementById("page").innerHTML=heading(t("طلبات تسجيل الموظفين","Employee registrations"),t("بانتظار المراجعة","Awaiting review")+" · "+requests.length)+(rows||'<p class="panel">'+t("لا توجد طلبات بانتظار الاعتماد.","No requests awaiting approval.")+'</p>');
   requests.forEach((a,i)=>["approve","reject"].forEach(action=>on(action+"-"+i,"click",async e=>{
-    if(action==="reject" && !window.confirm(t("رفض طلب ","Reject registration for ")+tr(a.names)+"؟"))return;
+    let reason="";
+    if(action==="reject"){
+      reason=window.prompt(t("اكتب سبب رفض طلب التسجيل","Enter the reason for rejecting this registration"));
+      if(reason===null)return;
+      if(!reason.trim()){notice(tr(errors.required),true);return;}
+    }
     const controls=e.currentTarget.closest(".controls").querySelectorAll("button");
     controls.forEach(b=>b.disabled=true);
     try{
-      await api("department/"+action,{username:a.username});
+      await api("department/"+action,{username:a.username,reason});
       await refresh();
       notice(action==="approve"?t("تم اعتماد الحساب.","Account approved."):t("تم رفض طلب التسجيل.","Registration rejected."));
     }finally{controls.forEach(b=>b.disabled=false);}
   })));
+}
+async function rejectedRequests(){
+  const page=document.querySelector("#page");
+  const reports=state.reports.filter(r=>r.stage==="rejected");
+  page.innerHTML=heading(t("الطلبات المرفوضة","Rejected requests"),"")+'<section class="panel"><h2>'+t("البلاغات","Incident reports")+'</h2>'+(
+    reports.map((r,i)=>'<article class="rejection-row"><div><strong dir="ltr">'+esc(r.id)+'</strong><small>'+esc(r.rejection_reason)+'</small></div>'+button(t("ⓘ تفاصيل","ⓘ Details"),"rejected-report-"+i,"outline")+'</article>').join("")||'<p>'+t("لا توجد بلاغات مرفوضة.","No rejected reports.")+'</p>')+'</section>';
+  reports.forEach((r,i)=>on("rejected-report-"+i,"click",()=>openReport(r.id)));
+  if(!["admin","manager"].includes(state.profile.role))return;
+  try{
+    const entries=await api("rejected-registrations");
+    if(current!=="rejected" || !page.isConnected)return;
+    const panel=document.createElement("section");panel.className="panel";
+    panel.innerHTML='<h2>'+t("طلبات إنشاء الحساب","Account registrations")+'</h2>'+(entries.map(a=>{
+      const rows=[[t("الاسم","Name"),tr(a.names)],[t("اسم المستخدم","Username"),a.username],[t("البريد","Email"),a.email],
+        [t("الجوال","Mobile"),a.mobile],[t("الرقم الوظيفي","Employee number"),a.badge],[t("المسمى","Job title"),a.job_title],
+        [t("الدور","Role"),registrationRoles()[a.role]],[t("القسم","Department"),a.department==null?"—":tr(field(1,"reporting").choices[a.department])],
+        [t("تاريخ الرفض","Rejected on"),dateTime(a.at)],[t("سبب الرفض","Rejection reason"),a.reason]];
+      return '<article class="rejection-entry"><strong>'+esc(tr(a.names))+'</strong><small>'+esc(a.reason)+'</small><details><summary>'+t("ⓘ تفاصيل","ⓘ Details")+'</summary><dl>'+rows.map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v||"—")+'</dd>').join("")+'</dl></details></article>';
+    }).join("")||'<p>'+t("لا توجد طلبات تسجيل مرفوضة.","No rejected registrations.")+'</p>');
+    page.append(panel);
+  }catch(err){notice(tr(errors[err.message]||errors.network),true);}
 }
 let qualityResults=[];
 const qualityFilters={department:"",period:"",stage:""};
@@ -345,7 +382,7 @@ function qualityDashboard(){
     const closed=filtered.filter(r=>r.stage==="closed");
     const measured=filtered.filter(r=>["met","late","overdue"].includes(r.deadlines?.receipt?.state));
     const met=measured.filter(r=>r.deadlines.receipt.state==="met");
-    const late=filtered.filter(r=>!["closed","returned"].includes(r.stage)&&Object.values(r.deadlines||{}).some(d=>d.state==="overdue"));
+    const late=filtered.filter(r=>!["closed","returned","rejected"].includes(r.stage)&&Object.values(r.deadlines||{}).some(d=>d.state==="overdue"));
     const percent=(n,total)=>total?Math.round(n*100/total)+"%":"—";
     const cards=[[t("إجمالي البلاغات","Total reports"),filtered.length,filtered],[t("نسبة البلاغات المغلقة","Closure rate"),percent(closed.length,filtered.length),closed],
       [t("الالتزام بمهلة الاستلام","On-time receipt"),percent(met.length,measured.length),met],[t("متأخرة حاليًا","Currently overdue"),late.length,late]];
@@ -504,7 +541,7 @@ async function administration() {
         '</span><span class="admin-state '+a.status+'">'+esc(labels[a.status])+'</span>';
       if(!editable) return '<div class="admin-row"><div class="admin-row-grid">'+identity+'<small>'+t("حساب محمي","Protected")+'</small></div></div>';
       return '<div class="admin-row"><div class="admin-row-grid">'+identity+button(t("إدارة","Manage"),"account-"+a.username,"outline")+'</div><template><form class="admin-edit admin-account" data-username="'+esc(a.username)+'">'+
-        '<label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60" value="'+esc(a.names[0])+'"></label>'+englishNameField(a.english_name)+'<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],a.role)+'</select></label>'+
+        '<label>'+t("اسم الموظف","Employee name")+'<input name="name" required maxlength="60" value="'+esc(a.names[0])+'"></label>'+englishNameField(a.english_name)+'<label>'+t("اسم المستخدم","Username")+'<input name="new_username" required maxlength="64" value="'+esc(a.username)+'"></label><label>'+t("البريد الوظيفي","Work email")+'<input name="email" type="email" required value="'+esc(a.email)+'"></label>'+reporterContactFields(a)+'<label>'+t("الدور","Role")+'<select name="role">'+options(["reporter","manager","risk"],a.role)+'</select></label>'+
         '<label>'+t("الحالة","Status")+'<select name="status">'+options(["pending","active","disabled"],a.status)+'</select></label>'+
         '<label>'+t("القسم","Department")+'<select name="department"><option value="">—</option>'+
         departmentOptions(departments,(name,i)=>'<option value="'+i+'"'+(a.department===i?" selected":"")+'>'+esc(tr(name))+'</option>',a.department)+'</select></label>'+
@@ -521,6 +558,15 @@ async function administration() {
       };
       form.elements.role.onchange=syncDepartment;
       syncDepartment();
+      for(const control of form.querySelectorAll("input,select")){
+        control.disabled=true;
+        const caption=control.closest("label");
+        const edit=document.createElement("button");
+        edit.type="button";edit.className="edit-pencil";edit.textContent="✎";
+        edit.setAttribute("aria-label",t("تعديل ","Edit ")+caption.firstChild.textContent);
+        caption.prepend(edit);
+        edit.onclick=e=>{e.preventDefault();control.disabled=false;edit.hidden=true;control.focus();};
+      }
       form.addEventListener("submit",e=>saveAccount(e,dialog));
       dialog.querySelector("#delete-user").onclick=async ()=>{
         if(!confirm(t("حذف حساب ","Delete account ")+a.username+"؟"))return;
@@ -574,16 +620,13 @@ async function administration() {
     const form=e.target;
     const values=new FormData(form);
     const account=data.accounts.find(a=>a.username===form.dataset.username);
-    const role=values.get("role"),status=values.get("status");
-    const department=values.get("department")===""?null:Number(values.get("department"));
-    if(!window.confirm(t("حفظ صلاحيات "+account.username+"؟ سيحتاج لتسجيل الدخول مجددًا.","Save permissions for "+account.username+"? They will need to sign in again."))) return;
-    const save=form.querySelector("button");
-    save.disabled=true;
+    const updates=Object.fromEntries(values);
+    if(!Object.keys(updates).length)return;
+    if("department" in updates) updates.department=updates.department===""?null:Number(updates.department);
+    const save=form.querySelector("button:not([type])");save.disabled=true;
     try {
-      await api("admin/accounts",{username:account.username,name:values.get("name"),english_name:values.get("english_name"),role,status,department,password:values.get("password")});
+      await api("admin/accounts",{username:account.username,...updates});
       data=await api("admin/accounts");
-      const saved=data.accounts.find(entry=>entry.username===account.username);
-      if(!saved || saved.role!==role || saved.department!==department || saved.status!==status || saved.names[0]!==values.get("name").trim()) throw new Error("save_mismatch");
       dialog.close();draw();
       notice(t("تم حفظ الحساب.","Account saved."));
     } catch(err) {dialog.querySelector(".dialog-status").textContent=tr(errors[err.message]||errors.network);}
@@ -642,7 +685,7 @@ function register() {
     const submit=e.target.querySelector('button[type="submit"]');
     submit.disabled=true;
     try {
-      const result=await api("register",{name:values.get("name"),english_name:values.get("english_name"),username:values.get("username"),domain:values.get("domain"),role:values.get("role"),department:values.has("department")?Number(values.get("department")):null,password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
+      const result=await api("register",{badge:values.get("badge"),name:values.get("name"),english_name:values.get("english_name"),username:values.get("username"),domain:values.get("domain"),role:values.get("role"),department:values.has("department")?Number(values.get("department")):null,password:values.get("password"),mobile:values.get("mobile"),title:values.get("title")});
       current="home";
       await refresh();
       if(result.pending) notice(t("تم إرسال طلب حسابك للاعتماد. يمكنك تسجيل الدخول بعد الموافقة.","Your account request has been submitted for approval. You can sign in once approved."));
@@ -740,7 +783,7 @@ function overview() {
   const groups=[
     ["all",t("كل البلاغات","All reports"),reports],
     ...(state.profile.role==="admin"?[]:[["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(needsAction)]]),
-    ["open",t("قيد المتابعة","In progress"),reports.filter(r=>!["closed","returned"].includes(r.stage))],
+    ["open",t("قيد المتابعة","In progress"),reports.filter(r=>!["closed","returned","rejected"].includes(r.stage))],
     ["closed",t("المغلقة","Closed"),reports.filter(r=>r.stage==="closed")]
   ];
   if (state.profile.role==="risk") groups.push(["late",t("تجاوزت المهلة","Overdue"),flagged]);
@@ -853,7 +896,7 @@ function filters() {
 }
 function formHTML(numbers, values, label, numbered=true) {
   return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend>'+(numbered?'<b>'+n+'</b> ':"")+tr(schema.sections[n].label)+'</legend><div class="fields">'+
-    (n===5?'<p class="wide muted">'+t("عند اختيار إخفاء الهوية، تُحجب بيانات تواصلك عن الأقسام. تستطيع إدارة المخاطر إظهارها عند مراجعة البلاغ أو الحاجة إلى التواصل معك.","If you hide your identity, departments cannot see your contact details. Risk Management can reveal them when reviewing your report or contacting you.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
+    (n===5?'<p class="wide muted">'+t("عند اختيار إخفاء الهوية، تُحجب بيانات تواصلك عن الأقسام. تستطيع إدارة المخاطر إظهارها عند مراجعة البلاغ أو الحاجة إلى التواصل معك.","If you hide your identity, departments cannot see your contact details. Risk Management can reveal them when reviewing your report or contacting you.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.filter(f=>f.key!=="employee_number").map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
     (n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
     (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
@@ -913,7 +956,7 @@ function configureForm(submit) {
       show(form.querySelector("#person-section-hint"),hasPerson);
       const patient=["0","1"].includes(personType);
       show(wrap(2,"mrn"),patient);
-      show(wrap(2,"employee_number"),personType==="2");
+      show(wrap(2,"employee_department"),personType==="2");
       for (const key of ["name","dob","gender"]) show(wrap(2,key),personType!=="");
     }
     show(wrap(7,"harm"),val(7,"injury")?.value==="0");
@@ -1009,7 +1052,7 @@ function create() {
   configureForm(async data=>{
     if (!reporter) data[5]={...data[5],anonymous:true};
     tracking=await api("create",data);
-    current="receipt";render();
+    state=await loadSummaries();current="receipt";render();
   });
 }
 function receipt() {
@@ -1052,6 +1095,7 @@ function printDocument(r) {
       .filter(f=>record[f.key]!==undefined && record[f.key]!==null && record[f.key]!=="")
       .map(f=>'<div class="ovr-document-field'+(f.kind==="area"?' ovr-document-narrative':'')+'"><dt>'+esc(tr(f.label))+
         '</dt><dd dir="auto">'+esc(reportFieldText(f,record[f.key])||"—")+'</dd></div>');
+    if(number==11 && record.review_notes)rows.unshift(meta(t("ملاحظات مراجعة المخاطر","Risk review notes"),record.review_notes));
     if (!rows.length) return "";
     return '<section class="ovr-document-section"><h2><b>'+number+'</b>'+esc(tr(section.label))+
       '</h2><dl>'+rows.join("")+'</dl></section>';
@@ -1077,12 +1121,13 @@ function sectionSummary(n,record,r) {
   if(n===5 && record?.anonymous && r.role==="risk")return '<section class="panel summary"><h2>'+tr(schema.sections[5].label)+'</h2>'+button(t("إظهار بيانات المُبلّغ","Show reporter details"),"reveal-reporter","outline")+'<dl id="private-reporter" hidden></dl></section>';
   if (n===5) extra='<div><dt>'+t("تاريخ البلاغ","Report date")+'</dt><dd>'+dateTime(r.created)+'</dd></div>';
   if (n===11) extra='<div><dt>'+t("حالة الإغلاق","Closure status")+'</dt><dd>'+tr(stages[r.stage])+'</dd></div>'+deadlineHTML(r);
+  if(n===11 && record?.review_notes)extra+='<p>'+t("ملاحظات مراجعة المخاطر","Risk review notes")+' · '+esc(record.review_notes)+'</p>';
   if (n===12 && record) extra=matrixHTML(String(record.impact),String(record.likelihood),["risk","admin"].includes(r.role));
   return '<section class="panel summary"><h2><b>'+n+'</b> '+tr(schema.sections[n].label)+'</h2><dl>'+values+'</dl>'+(!(values||extra)?'<p class="muted">—</p>':"")+extra+'</section>';
 }
 function workflow(r) {
-  const order=r.workflow===2 ? ["intake","assessment","review","response","feedback","closed"] : Object.keys(stages).filter(step=>!["intake","returned"].includes(step));
-  if (r.stage==="returned") return "";
+  const order=r.workflow===2 ? ["intake","assessment","review","response","feedback","closed"] : Object.keys(stages).filter(step=>!["intake","returned","rejected"].includes(step));
+  if (["returned","rejected"].includes(r.stage)) return "";
   const index=order.indexOf(r.stage);
   const responsibleDepartment=r.sections["1"]?.[r.stage==="response"?"responding":"reporting"];
   const department=field(1,"reporting").choices[responsibleDepartment];
@@ -1104,11 +1149,11 @@ function detail() {
   const ownerNotice=r.role==="risk" && r.owner_flag_count?
     '<div class="owner-flag-actions">'+button((hiddenAlert?t("عرض أوسمة الحساب","View account flags"):t("مراجعة حساب المُبلّغ الموسوم","Review flagged reporter account"))+" ("+r.owner_flag_count+")","inspect-owner","outline")+
     (hiddenAlert?"":button(t("إخفاء التنبيه","Dismiss alert"),"dismiss-owner","outline"))+'</div>':"";
-  const numbers=["risk","admin"].includes(r.role)?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
+  const numbers=["risk","admin"].includes(r.role)?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:r.stage==="rejected"?[17]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
   document.querySelector("#page").innerHTML=heading(r.id,tr((r.workflow===2?schema.workflow_labels:stages)[r.stage]))+
     '<p class="print-confidential">'+esc(facilityLabel())+'</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
-    r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i,a==="return"?"return-report":"")).join("")+(r.can_flag_owner!==undefined?button(t("وسم البلاغ","Flag report"),"manage-flag","outline"):"")+'</div><div id="action-area"></div>'+
+    r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i,["return","reject-report"].includes(a)?"return-report":"")).join("")+(r.can_flag_owner!==undefined?button(t("وسم البلاغ","Flag report"),"manage-flag","outline"):"")+'</div><div id="action-area"></div>'+
     (r.flag||ownerNotice?'<aside class="'+(hiddenAlert&&!r.flag?'quiet-flag':'panel private-marker')+'">'+(r.flag?esc(r.flag.kind==="duplicate"?t("مكرر","Duplicate")+" · "+r.flag.original:t("اشتباه إساءة استخدام","Suspected misuse"))+' · '+esc(r.flag.reason):"")+
       ownerNotice+'</aside>':"")+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+
@@ -1166,6 +1211,14 @@ function detail() {
   r.actions.forEach((action,i)=>on("action-"+i,"click",async ()=>{
     activeAction=action;
     const area=document.querySelector("#action-area");
+    if(action==="close"){
+      area.innerHTML='<form class="panel" id="close-report"><label>'+t("ملاحظات الإغلاق","Closure notes")+'<textarea name="notes" maxlength="6000"></textarea></label><button type="submit">'+tr(actions.close)+'</button></form>';
+      const form=area.querySelector("form");
+      form.elements.notes.required=[14,15].some(n=>r.sections[n]?.satisfied===1);
+      form.onsubmit=async e=>{e.preventDefault();const btn=form.querySelector("button");btn.disabled=true;
+        try{await save("close",{"11":{notes:form.elements.notes.value}});}catch(err){notice(tr(errors[err.message]||errors.network),true);}finally{btn.disabled=false;}};
+      form.elements.notes.focus();return;
+    }
     if (!actionFields[action]) {
       const trigger=document.getElementById("action-"+i);
       const dialog=document.createElement("dialog");
@@ -1208,7 +1261,7 @@ function detail() {
     } else {
       const defaults={...r.sections};
       if (action==="review" && r.sections["7"]?.medication) defaults[10]={category:[6],med_code:r.sections["7"].med_code};
-      const fields=r.workflow===2 && action==="review" ? [10,11,12] : actionFields[action];
+      const fields=action==="resubmit" && !r.sections[1]?[4]:r.workflow===2 && action==="review" ? [10,11,12] : actionFields[action];
       const labels={
         assess:t("اعتماد مراجعة القسم وإعادة البلاغ للمخاطر","Approve department review and return to Risk Management"),
         review:t("استكمال البلاغ وإحالته لمنع التكرار","Complete risk review and refer for prevention"),
@@ -1217,7 +1270,19 @@ function detail() {
       const label=r.workflow===2 ? labels[action] || tr(actions[action]) : tr(actions[action]);
       const reply=r.sections[11]?.reply;
       const replyPreview=action==="reporter-feedback" ? '<section class="panel"><h2>'+t("رد إدارة المخاطر للمُبلّغ","Risk Management reply to reporter")+'</h2><p dir="auto">'+(reply?esc(reply).replace(/\n/g,"<br>"):t("لم يُسجّل رد نصي في البند ١١.","No written reply was recorded in item 11."))+'</p></section>' : "";
+      const signer=state.profile;
+      const signed=fields.find(n=>[8,13,15].includes(n));
+      if(signed && signer) defaults[signed]={...defaults[signed],name:signer.names[0],signature:signer.names[0],badge:signer.badge||"",title:signer.title||"",date:new Date(Date.now()+10800000).toISOString().slice(0,10)};
       area.innerHTML=replyPreview+formHTML(fields,defaults,label);
+      if(signed)for(const key of ["name","signature","date","badge","title"]){
+        const input=area.querySelector('[data-field="'+signed+'.'+key+'"]');
+        if(input && (input.value || key==="badge"))input.readOnly=true;
+      }
+
+      if(action==="resubmit"){
+        const privateChoice=area.querySelector('[data-field="5.anonymous"]');
+        if(privateChoice)privateChoice.disabled=true;
+      }
       let editMatrix=false;
       if(action==="review" && fields.includes(12) && r.sections[12]){
         const matrix=area.querySelector('[data-section="12"]');

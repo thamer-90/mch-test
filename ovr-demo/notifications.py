@@ -6,6 +6,7 @@ STAGES = {
     "response": ("إفادة القسم المستجيب وخطة منع التكرار", "Responding department and prevention plan"),
     "feedback": ("مراجعة التعليقات", "Feedback Review"),
     "closed": ("الإغلاق", "Close"),
+    "rejected": ("مرفوض", "Rejected"),
     "returned": ("مسترجع", "Returned"),
 }
 PROCEED = ("الرجاء استكمال إجراءات البلاغ وتعبئة البيانات المطلوبة.",
@@ -17,12 +18,13 @@ INTRO = {
     "response": ("تم إرسال بلاغ إلى إدارتكم من قبل إدارة المخاطر.", "A report has been forwarded to your department by the Risk Management Department."),
     "ready": ("تم تعبئة جميع نقاط البلاغ. الرجاء استكمال الإجراءات وإغلاق البلاغ.", "All report items have been completed. Please complete the required procedures and close the report."),
     "closed": ("تم الانتهاء من الإجراءات وإغلاق البلاغ.", "All procedures have been completed, and the report has been closed."),
+    "rejected": ("تم رفض البلاغ. يمكنك الاطلاع على السبب داخل المنصة.","Your report has been rejected. Sign in to view the reason."),
     "returned": ("تم إرجاع البلاغ إليكم للمراجعة.", "The report has been returned to you for review."),
 }
 
 def content(event, report, department, timestamp, url):
     stage = {"receipt":"intake","ready":"feedback"}.get(event,event)
-    status = {"receipt":"مفتوح | Open","closed":"مغلق | Closed","returned":"مسترجع | Returned"}.get(event,"في تقدم | In Progress")
+    status = {"receipt":"مفتوح | Open","closed":"مغلق | Closed","returned":"مسترجع | Returned","rejected":"مرفوض | Rejected"}.get(event,"في تقدم | In Progress")
     lines = [INTRO[event]] if event in INTRO else []
     if event in ("intake","assessment","review","response","feedback"):
         lines.append(PROCEED)

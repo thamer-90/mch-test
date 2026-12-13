@@ -456,3 +456,18 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
 .about-site a{color:#075e85;font-weight:650}
 @media(max-width:600px){.header-inner:has(#about-site:not([hidden])){flex-wrap:wrap}}
 .about-credit .developer-profile{margin-inline-start:auto;border:1px solid #bfd5dd;border-radius:8px;padding:.32rem .7rem;text-decoration:none}
+
+.account-menu{min-width:min(17rem,88vw);padding:.55rem;border-radius:1rem;box-shadow:0 14px 44px #14324424}
+.account-menu-person{display:grid;gap:.2rem;padding:.85rem;margin-bottom:.25rem;background:#eaf4f3;border-radius:.7rem;color:#173f49}
+.account-menu-person small{color:#41636a}
+.account-menu button{border:0;padding:.65rem .85rem}
+.account-menu #quick-logout{background:#fff4f2;color:#982c34}
+.admin-account label{position:relative;display:block;padding-top:.45rem}
+.admin-account .edit-pencil{float:inline-end;background:#e8f1f2;color:#19616b;padding:.1rem .4rem;border:0;font-size:1rem;min-height:1.6rem}
+.admin-account :is(input,select):disabled{background:#edf0f2;color:#46525a;opacity:1}
+.admin-account :is(input,select):enabled{background:white}
+
+.rejection-row,.rejection-entry{padding:.85rem 0;border-bottom:1px solid var(--line)}
+.rejection-row{display:flex;align-items:center;justify-content:space-between;gap:.8rem}
+.rejection-row small,.rejection-entry small{display:block;font-size:.87rem;color:#695150;white-space:pre-wrap;overflow-wrap:anywhere}
+.rejection-entry summary{color:#106965;cursor:pointer}
