@@ -367,7 +367,7 @@ function qualityDashboard(){
   const departments=field(1,"reporting").choices;
   const cats=field(10,"category").choices;
   const ids=[...new Set([...schema.departments,...state.reports.map(r=>r.reporting)])].filter(i=>departments[i]);
-  ids.sort((a,b)=>tr(departments[a]).localeCompare(tr(departments[b]),lang?"en":"ar"));
+  ids.sort(departmentOrder(departments));
   const choices=(entries,first)=>'<option value="">'+first+'</option>'+entries.map(([key,label])=>'<option value="'+esc(key)+'">'+esc(label)+'</option>').join("");
   const pick=(key,label,options)=>'<label>'+label+'<select id="q-'+key+'">'+options+'</select></label>';
   const box=document.createElement("section");
@@ -399,12 +399,12 @@ function qualityDashboard(){
         if(!groups.has(k)) groups.set(k,[]);
         groups.get(k).push(r);
       }
-      const top=[...groups].sort((a,b)=>b[1].length-a[1].length).slice(0,5);
+      const top=[...groups].sort((a,b)=>b[1].length-a[1].length||label(a[0]).localeCompare(label(b[0]),lang?"en":"ar")).slice(0,3);
       const panel=document.createElement("section");panel.className="quality-chart";
       panel.innerHTML='<h3>'+title+'</h3>'+(top.length?"":'<p class="muted">'+t("لا توجد بيانات للفترة المحددة","No data for this selection")+'</p>');
-      for(const [k,rows] of top){
+      for(const [index,[k,rows]] of top.entries()){
         const item=document.createElement("button");item.className="quality-bar";
-        item.innerHTML='<span>'+esc(label(k))+'</span><b>'+rows.length+'</b><progress value="'+rows.length+'" max="'+top[0][1].length+'"></progress>';
+        item.innerHTML='<small aria-hidden="true">'+(index+1)+'</small><span>'+esc(label(k))+'</span><b>'+rows.length+'</b><progress value="'+rows.length+'" max="'+top[0][1].length+'"></progress>';
         item.onclick=()=>open(rows);panel.append(item);
       }
       charts.append(panel);
@@ -471,7 +471,7 @@ function departmentAdmin(){
   }
   function draw(){
     const query=search.value.trim().toLowerCase();
-    const ids=schema.departments.filter(id=>names(id).some(name=>name.toLowerCase().includes(query))).sort((a,b)=>tr(names(a)).localeCompare(tr(names(b)),lang?"en":"ar"));
+    const ids=schema.departments.filter(id=>names(id).some(name=>name.toLowerCase().includes(query))).sort(departmentOrder(field(1,"reporting").choices));
     const pager=directoryPage(ids,offset,next=>{offset=next;draw();});
     results.innerHTML='<div class="dept-grid">'+pager.items.map(id=>'<article><strong>'+esc(tr(names(id)))+'</strong><small dir="auto">'+esc(names(id)[lang?0:1])+'</small><div>'+button(t("تعديل","Edit"),"dept-edit-"+id,"outline")+button(t("إزالة","Remove"),"dept-remove-"+id,"dept-remove")+'</div></article>').join("")+'</div>'+(ids.length?"":t("لا توجد أقسام مطابقة.","No matching departments."))+pager.footer;
     pager.bind();for(const id of pager.items){on("dept-edit-"+id,"click",()=>edit(id));on("dept-remove-"+id,"click",()=>edit(id,true));}
@@ -572,7 +572,7 @@ async function administration() {
         edit.type="button";edit.className="edit-pencil";edit.textContent="✎";
         edit.setAttribute("aria-label",t("تعديل ","Edit ")+caption.firstChild.textContent);
         caption.prepend(edit);
-        let previous=initial;
+        let previous=initial,removeEditor=null;
         function track(){
           if(control.value===initial)changes.delete(control.name);
           else changes.set(control.name,control.value);
@@ -582,15 +582,21 @@ async function administration() {
         function lock(focusPencil=false){
           if(control.disabled)return;
           track();edit.hidden=false;control.disabled=true;
+          if(removeEditor){const dispose=removeEditor;removeEditor=null;dispose();control.hidden=false;}
           if(focusPencil)edit.focus();
         }
         function unlock(){
-          previous=control.value;control.disabled=false;edit.hidden=true;control.focus();
+          previous=control.value;control.disabled=false;edit.hidden=true;
+          if(control.name==="department"){
+            control.hidden=true;
+            removeEditor=departmentEditor(control,departments,()=>lock(true),lock);
+          }else control.focus();
         }
         control.disabled=true;
         edit.onclick=e=>{e.preventDefault();unlock();};
         control.addEventListener("input",track);
-        control.addEventListener("blur",()=>lock());
+        if(control.name!=="department")control.addEventListener("blur",()=>lock());
+        else dialog.addEventListener("close",()=>removeEditor?.(),{once:true});
         control.addEventListener("keydown",e=>{
           if(e.isComposing)return;
           if(e.key==="Escape"){e.preventDefault();e.stopPropagation();control.value=previous;syncDepartment();lock(true);}
@@ -674,12 +680,57 @@ async function administration() {
   }
 
 }
+function departmentEditor(control,choices,commit,close){
+  const panel=document.createElement("div");
+  panel.className="account-dept-search";
+  control.closest("label").after(panel);
+  panel.innerHTML='<input type="search"><div class="dept-results"></div><p hidden></p>';
+  const search=panel.querySelector("input"),results=panel.querySelector(".dept-results"),empty=panel.querySelector("p");
+  const label=t("ابحث عن القسم بالعربية أو الإنجليزية","Search departments in Arabic or English");
+  search.placeholder=label;search.setAttribute("aria-label",label);
+  empty.textContent=t("لا توجد أقسام مطابقة","No matching departments");
+  const normalize=text=>text.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase();
+  function filter(){
+    results.replaceChildren();
+    const query=normalize(search.value.trim());
+    for(const option of control.options){
+      if(!option.value||!normalize(choices[Number(option.value)].join(" ")).includes(query))continue;
+      const item=document.createElement("button");item.type="button";item.textContent=option.textContent;
+      item.setAttribute("aria-pressed",String(option.selected));
+      item.onclick=()=>{control.value=option.value;commit();};
+      results.append(item);
+    }
+    empty.hidden=Boolean(results.childElementCount);
+  }
+  search.oninput=filter;
+  panel.onkeydown=e=>{
+    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close(true);}
+    if(e.target===search && (e.key==="ArrowDown" || e.key==="Enter")){
+      e.preventDefault();const first=results.firstElementChild;
+      if(e.key==="ArrowDown")first?.focus();else first?.click();
+    }
+  };
+  panel.onfocusout=e=>{if(e.relatedTarget && !panel.contains(e.relatedTarget))close(false);};
+  const outside=e=>{if(!panel.contains(e.target)&&!control.closest("label").contains(e.target))close(false);};
+  panel.ownerDocument.addEventListener("pointerdown",outside,true);
+  filter();search.focus();
+  return ()=>{document.removeEventListener("pointerdown",outside,true);panel.remove();};
+}
+function departmentOrder(choices){
+  const pinned=["ادارة التقنية والتحول الرقمي","ادارة الجودة","المعلوماتية الصحية والانظمة","الدعم الفني والشبكات"];
+  const rank=id=>{
+    const name=choices[id][0].normalize("NFKD").replace(/\p{M}/gu,"").replace(/^قسم\s+/,"").trim();
+    const index=pinned.indexOf(name);
+    return index<0?pinned.length:index;
+  };
+  const collator=new Intl.Collator(lang?"en":"ar",{sensitivity:"base",numeric:true});
+  return (a,b)=>rank(a)-rank(b)||collator.compare(tr(choices[a]),tr(choices[b]))||a-b;
+}
 function departmentOptions(choices, render, current=null) {
   const ids=schema.departments;
   const selectable=Array.isArray(ids)?ids:choices.map((_,i)=>i);
   const indices=current!=null && !selectable.includes(current)?[...selectable,current]:selectable;
-  const collator=new Intl.Collator(lang?"en":"ar",{sensitivity:"base",numeric:true});
-  return [...indices].sort((a,b)=>collator.compare(tr(choices[a]),tr(choices[b])) || a-b).map(i=>render(choices[i],i)).join("");
+  return [...indices].sort(departmentOrder(choices)).map(i=>render(choices[i],i)).join("");
 }
 function registrationRoles() {
   return {reporter:t("موظف","Employee"),manager:t("رئيس قسم","Department head"),risk:t("إدارة المخاطر","Risk Management")};
@@ -1137,8 +1188,10 @@ function printDocument(r) {
         '</dt><dd dir="auto">'+esc(reportFieldText(f,record[f.key])||"—")+'</dd></div>');
     if(number==11 && record.review_notes)rows.unshift(meta(t("ملاحظات مراجعة المخاطر","Risk review notes"),record.review_notes));
     if (!rows.length) return "";
+    const matrix=number===12 && ["risk","admin"].includes(r.role) && Number.isInteger(record.impact) && Number.isInteger(record.likelihood)
+      ? '<div class="print-risk">'+matrixHTML(String(record.impact),String(record.likelihood),true)+'</div>' : "";
     return '<section class="ovr-document-section"><h2><b>'+number+'</b>'+esc(tr(section.label))+
-      '</h2><dl>'+rows.join("")+'</dl></section>';
+      '</h2><dl>'+rows.join("")+'</dl>'+matrix+'</section>';
   }).join("");
   return '<article class="ovr-print-document" aria-label="'+t("نسخة البلاغ للطباعة","Printable report")+'">'+
     '<div class="ovr-document-masthead"><img src="/logo.png" alt=""><div><strong>'+esc(facilityLabel())+'</strong><p>'+

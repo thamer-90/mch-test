@@ -556,3 +556,33 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
   .admin-tiles .admin-tile{min-height:5.25rem;gap:.65rem;padding:1rem}
   .quality-chart{background:#fcfefe}
 }
+
+@media screen{
+  .account-dept-search{grid-column:1/-1;min-width:0;padding:.8rem;background:#fff}
+  .account-dept-search .dept-results{max-height:12rem;overflow:auto;display:grid;margin-top:.4rem;overscroll-behavior:contain}
+  .account-dept-search .dept-results button{min-height:2.55rem;text-align:start;color:var(--ink);background:transparent;border:0;border-radius:.45rem;font-weight:550}
+  .dept-results button:is(:focus-visible,:hover),.account-dept-search .dept-results button[aria-pressed=true]{background:var(--wash);color:var(--brand)}
+  .quality-chart{padding:.85rem 1rem}
+  .quality-chart h3{font-size:1rem;margin:.1rem 0 .65rem}
+  .quality-chart .quality-bar{grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:.65rem;row-gap:.15rem;border:0;border-radius:.55rem;margin-top:.15rem}
+  .quality-bar small{grid-row:span 2;display:grid;place-items:center;width:1.6rem;height:1.6rem;border-radius:50%;background:#e8f2f0;color:#215d55}
+  .quality-chart .quality-bar progress{grid-column:2/-1;height:.32rem}
+  .access-intro{background:radial-gradient(ellipse at 80% 0%,#2a8079,transparent 60%),linear-gradient(140deg,#103749,#124650)}
+  .access-card h2:after{content:"";display:block;width:2.6rem;height:.22rem;margin-block-start:.45rem;background:#298e80;border-radius:1rem}
+  .access-card #login input{min-height:2.95rem;background:#f7fafa;border-color:#c9dadc}
+  .access-card #login input:focus{background:#fff}
+  .workflow li{border-radius:.75rem;align-items:center}
+  .workflow li.current{background:#e5f5f1;border-color:#6cad9e}
+  .summaries .summary h2 b{display:inline-grid;place-items:center;min-width:1.75rem;height:1.75rem;background:#e4f0ef;color:#17675e;border-radius:.55rem}
+  .summaries .summary dt{font-size:.9rem;color:#506770}
+}
+@media print{
+  .print-risk{break-inside:avoid;padding:2mm 0 0}
+  .print-risk p{margin:0 0 2mm}
+  .print-risk .matrix{font-size:9pt}
+  .print-risk .matrix th,.print-risk .matrix td{border:1px solid #b8c9c9;padding:1.5mm}
+  .print-risk .matrix .selected{outline:2px solid #102f3f;outline-offset:-2px}
+  .print-risk .matrix .selected::after{content:" ✓"}
+  .ovr-document-meta{border-radius:2mm}
+  .ovr-document-section h2{border-radius:1mm}
+}
