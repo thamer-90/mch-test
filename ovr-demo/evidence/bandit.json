@@ -1,6 +1,6 @@
 {
   "errors": [],
-  "generated_at": "2026-12-13T08:15:19Z",
+  "generated_at": "2026-12-13T08:41:16Z",
   "metrics": {
     "./app.py": {
       "CONFIDENCE.HIGH": 0,
@@ -11,7 +11,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 1135,
+      "loc": 1137,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -206,7 +206,7 @@
       "SEVERITY.LOW": 0,
       "SEVERITY.MEDIUM": 0,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 1774,
+      "loc": 1776,
       "nosec": 0,
       "skipped_tests": 0
     }

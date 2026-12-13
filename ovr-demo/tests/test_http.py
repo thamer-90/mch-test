@@ -57,3 +57,9 @@ def test_idle_and_absolute_expiry(portal):
         with urllib.request.urlopen(urllib.request.Request(portal+"/api/state",headers={"Cookie":"ovr3="+token})) as r:return json.load(r)["account"]
     assert state(0,1)==app.ADMIN_ACCOUNT
     assert state(1860,1) is None and state(0,-1) is None
+
+def test_public_about_contact(portal,monkeypatch):
+    for value,expected in [("",None),("wrong",None),("quality@moh.gov.sa","quality@moh.gov.sa")]:
+        monkeypatch.setenv("OVR_QUALITY_CONTACT_EMAIL",value)
+        with urllib.request.urlopen(portal+"/api/schema") as response:
+            assert json.load(response)["contact_email"]==expected

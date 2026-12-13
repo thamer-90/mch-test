@@ -442,3 +442,17 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
 .quality-bar{display:grid;grid-template-columns:1fr auto;width:100%;gap:.3rem;text-align:start;margin-top:.45rem;padding:.35rem;background:white;color:#244954}
 .quality-bar progress{width:100%;height:.5rem;accent-color:#128684;grid-column:1/-1}
 @media(max-width:740px){.quality-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.quality-charts{grid-template-columns:1fr}.quality-heading{flex-wrap:wrap}}
+
+#about-site{display:inline-flex;gap:.4rem;align-items:center}
+.info-mark{border:1.5px solid currentColor;border-radius:50%;height:1.15em;width:1.15em;text-align:center;line-height:1.05;font-family:Georgia,serif}
+.about-site{max-width:52rem;margin:0 auto 2rem;background:white;border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.about-site .about-title{position:static;text-align:center;background:#eff8f7;border:0;padding:1.8rem 1rem;color:#183e4d}
+.about-title img{width:95px;height:85px;object-fit:contain}
+.about-title h1{margin:.6rem 0 .2rem}
+.about-site section,.about-site .about-credit{padding:1.2rem clamp(1rem,4vw,2.5rem)}
+.about-site section h2{font-size:1.2rem;color:#096a68;margin:0}
+.about-site p{line-height:1.85;margin:.35rem 0}
+.about-site .about-credit{background:#f5f8fa;color:#193c49;display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;text-align:start}
+.about-site a{color:#075e85;font-weight:650}
+@media(max-width:600px){.header-inner:has(#about-site:not([hidden])){flex-wrap:wrap}}
+.about-credit .developer-profile{margin-inline-start:auto;border:1px solid #bfd5dd;border-radius:8px;padding:.32rem .7rem;text-decoration:none}

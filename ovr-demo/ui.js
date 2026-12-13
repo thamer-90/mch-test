@@ -120,6 +120,10 @@ function render() {
   const loggedIn=Boolean(state.account);
   const accountButton=document.querySelector("#account-page");
   accountButton.hidden=!loggedIn;
+  const about=document.querySelector("#about-site");
+  about.hidden=loggedIn || current!=="home";
+  document.querySelector("#about-label").textContent=t("حول الموقع","About");
+  about.onclick=()=>{current="about";render();};
   accountButton.textContent=t("حسابي","My account");
   document.querySelector("#account-menu")?.remove();
   accountButton.setAttribute("aria-expanded","false");
@@ -170,6 +174,7 @@ function render() {
   else if (current === "new") create();
   else if (current === "track") track();
   else if (current === "receipt") receipt();
+  else if (current==="about" && !loggedIn) aboutSite();
   else if (current==="register" && !loggedIn) register();
   else if(state.profile?.role==="admin" && (state.profile.needs_setup || current==="admin-users")) administration();
   else if(state.profile?.role==="admin" && current==="home") adminHome();
@@ -202,6 +207,21 @@ function profile(account) {
   return '<section class="profile"><div class="profile-main"><p class="profile-context">'+t("لوحة البلاغات","Reports dashboard")+'</p><h1>'+esc(greeting+(lang?", ":"، ")+name)+
     '</h1><p class="profile-role">'+esc(roleLabel(account))+'</p></div>'+
     '</section>';
+}
+function aboutSite(){
+  document.querySelector("#page").innerHTML='<article class="about-site"><header class="about-title"><img src="/logo.png" alt="'+t("شعار تجمع حائل الصحي","Hail Health Cluster logo")+'"><h1>'+t("حول الموقع","About the site")+'</h1><p>'+t("نظام بلاغات الحوادث والوقائع","Occurrence Variance Reporting System")+'</p></header>'+
+    '<section><h2>'+t("نبذة عن الموقع","About the system")+'</h2><p>'+
+    t("منصة داخلية لقسم الجودة وسلامة المرضى في مستشفى الولادة والأطفال بتجمع حائل الصحي. تتيح للموظفين الإبلاغ بسرية عن الحوادث والمخاطر المحتملة، ومتابعة رد القسم المعني. تراجع إدارة المخاطر البلاغات مع الأقسام لدراسة أسبابها والعمل على منع تكرارها.",
+      "This portal serves the Quality and Patient Safety Department at the Maternity and Children’s Hospital, Hail Health Cluster. Staff can report incidents and potential hazards confidentially and follow the responding department’s feedback. Risk Management reviews reports with the departments involved to understand their causes and prevent recurrence.")+'</p></section>'+
+    '<section><h2>'+t("تواصل معنا","Contact us")+'</h2><p>'+t("للاستفسار عن إجراءات الإبلاغ، تواصل مع قسم الجودة وسلامة المرضى في مستشفى الولادة والأطفال.","For questions about incident reporting, contact the Quality and Patient Safety Department at the Maternity and Children’s Hospital.")+'</p><div id="about-contacts"></div></section>'+
+    '<footer class="about-credit"><small>'+t("مطوّر النظام","System developer")+'</small><strong>'+t("ثامر الفريدي","Thamer Al-Fraidy")+'</strong><a class="developer-profile" href="https://www.linkedin.com/in/thamer-al-fraidy-108206277" target="_blank" rel="noopener noreferrer">LinkedIn ↗</a></footer></article>';
+  if(schema.contact_email){
+    const link=document.createElement("a");
+    link.href="mailto:"+schema.contact_email;
+    link.dir="ltr";
+    link.textContent=schema.contact_email;
+    document.querySelector("#about-contacts").append(link);
+  }
 }
 function login() {
   document.querySelector("#page").innerHTML='<div class="access-layout">'+

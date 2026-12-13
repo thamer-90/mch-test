@@ -966,7 +966,9 @@ class Handler(BaseHTTPRequestHandler):
             fields = [dict(f,choices=choices) if f["key"] in ("reporting","responding","involved") else f for f in SECTIONS[1]["fields"]]
             sections = {**SECTIONS,1:dict(SECTIONS[1],fields=fields)}
             active = [row["id"] for row in sorted(rows,key=lambda row:row["position"]) if row["active"]]
-            return dict(quality_department=quality_department(db),workflow_labels=notifications.STAGES,sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
+            contact = os.getenv("OVR_QUALITY_CONTACT_EMAIL","").strip()
+            contact = contact if re.fullmatch(r"[A-Za-z0-9._+%-]+@(?:moh\.gov\.sa|hhc\.med\.sa)",contact,re.I) else None
+            return dict(contact_email=contact,quality_department=quality_department(db),workflow_labels=notifications.STAGES,sections=sections,email_domains=EMAIL_DOMAINS,departments=active)
         registered = db.execute("SELECT * FROM staff_accounts WHERE account=?", (account,)).fetchone() if account and account!=ADMIN_ACCOUNT else None
         department = registered["department"] if registered else ROLES.get(account)
         account_role,_,department,account_password=account_control(db,account,department)
