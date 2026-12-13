@@ -7,16 +7,14 @@ const t = (ar, en) => lang ? en : ar;
 const tr = pair => pair[lang];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const field = (n,k) => schema.sections[n].fields.find(f => f.key === k);
-const actionFields = {"reject-report":[17],resubmit:[3,2,1,4,6,5],assess:[7,8,9,12],review:[10,11],return:[16],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
+const actionFields = {resubmit:[3,2,1,4,6,5],assess:[7,8,9,12],review:[10,11],return:[16],respond:[13],"reporter-feedback":[14],"manager-feedback":[15],close:[11]};
 const stages = {
-  rejected:["مرفوض","Rejected"],
   intake:["مراجعة وتدقيق إدارة المخاطر","Risk Management intake"],
   assessment:["التقييم الأولي","Initial assessment"],review:["مراجعة المخاطر","Risk review"],
   response:["خطة منع التكرار","Prevention plan"],
   feedback:["تأكيد مراجعة الرد","Feedback review"],closed:["مغلق","Closed"],returned:["مسترجع","Returned"]
 };
 const actions = {
-  "reject-report":["رفض البلاغ","Reject report"],
   resubmit:["تعديل البلاغ وإعادة إرساله","Amend and resubmit report"],
   return:["إرجاع البلاغ للمُبلّغ","Return to reporter"],
   route:["إحالة لرئيس القسم بعد التدقيق","Refer to department head after screening"],
@@ -144,7 +142,7 @@ function render() {
   accountButton.insertAdjacentHTML("afterend",'<div id="account-menu" class="account-menu" hidden>'+(loggedIn?'<div class="account-menu-person"><strong>'+esc(tr(state.profile.names))+'</strong><small>'+esc(roleLabel())+'</small></div>':"")+
     button(t("حسابي","My account"),"open-account","outline")+
     (canReview?button(t("طلبات التسجيل","Registration requests")+(pendingCount?" ("+pendingCount+")":""),"open-registrations","outline"):"")+
-    (loggedIn?button(t("الطلبات المرفوضة","Rejected requests"),"open-rejected","outline"):"")+
+    (canReview?button(t("طلبات الحسابات المرفوضة","Rejected registrations"),"open-rejected","outline"):"")+
     button(t("تسجيل الخروج","Sign out"),"quick-logout","outline")+'</div>');
   const accountMenu=document.querySelector("#account-menu");
   const allowLeave=()=>current!=="new" || window.confirm(t("مغادرة البلاغ دون حفظ المسودة؟","Leave without saving this draft?"));
@@ -185,7 +183,7 @@ function render() {
   else if(state.profile?.role==="admin" && (state.profile.needs_setup || current==="admin-users")) administration();
   else if(state.profile?.role==="admin" && current==="home") adminHome();
   else if(state.profile?.role==="admin" && current==="admin-departments") departmentAdmin();
-  else if(current==="rejected" && loggedIn) rejectedRequests();
+  else if(current==="rejected" && canReview) rejectedRequests();
   else if(current==="registrations" && ["admin","manager"].includes(state.profile?.role)) registrations();
   else if (current==="account" && loggedIn) myAccount();
   else if(state.profile?.role==="admin" && ["reports-register","quality-results"].includes(current)) reportRegister();
@@ -221,7 +219,7 @@ function aboutSite(){
     t("منصة داخلية لقسم الجودة وسلامة المرضى في مستشفى الولادة والأطفال بتجمع حائل الصحي. تتيح للموظفين الإبلاغ بسرية عن الحوادث والمخاطر المحتملة، ومتابعة رد القسم المعني. تراجع إدارة المخاطر البلاغات مع الأقسام لدراسة أسبابها والعمل على منع تكرارها.",
       "This portal serves the Quality and Patient Safety Department at the Maternity and Children’s Hospital, Hail Health Cluster. Staff can report incidents and potential hazards confidentially and follow the responding department’s feedback. Risk Management reviews reports with the departments involved to understand their causes and prevent recurrence.")+'</p></section>'+
     '<section><h2>'+t("تواصل معنا","Contact us")+'</h2><p>'+t("للاستفسار عن إجراءات الإبلاغ، تواصل مع قسم الجودة وسلامة المرضى في مستشفى الولادة والأطفال.","For questions about incident reporting, contact the Quality and Patient Safety Department at the Maternity and Children’s Hospital.")+'</p><div id="about-contacts"></div></section>'+
-    '<footer class="about-credit"><small>'+t("مطوّر النظام","System developer")+'</small><strong>'+t("ثامر الفريدي","Thamer Al-Fraidy")+'</strong><a class="developer-profile" href="https://www.linkedin.com/in/thamer-al-fraidy-108206277" target="_blank" rel="noopener noreferrer">LinkedIn ↗</a></footer></article>';
+    '<footer class="about-credit"><small>'+t("مطوّر النظام","System developer")+'</small><a class="developer-profile" href="https://www.linkedin.com/in/thamer-al-fraidy-108206277" target="_blank" rel="noopener noreferrer" dir="ltr"><span class="linkedin-mark" aria-hidden="true">in</span><span><strong>Thamer alfraidy</strong><small>LinkedIn</small></span><span aria-hidden="true">↗</span></a></footer></article>';
   if(schema.contact_email){
     const link=document.createElement("a");
     link.href="mailto:"+schema.contact_email;
@@ -320,13 +318,23 @@ function registrations(){
   }).join("");
   document.getElementById("page").innerHTML=heading(t("طلبات تسجيل الموظفين","Employee registrations"),t("بانتظار المراجعة","Awaiting review")+" · "+requests.length)+(rows||'<p class="panel">'+t("لا توجد طلبات بانتظار الاعتماد.","No requests awaiting approval.")+'</p>');
   requests.forEach((a,i)=>["approve","reject"].forEach(action=>on(action+"-"+i,"click",async e=>{
+    const controls=e.currentTarget.closest(".controls").querySelectorAll("button");
     let reason="";
     if(action==="reject"){
-      reason=window.prompt(t("اكتب سبب رفض طلب التسجيل","Enter the reason for rejecting this registration"));
-      if(reason===null)return;
-      if(!reason.trim()){notice(tr(errors.required),true);return;}
+      const dialog=directoryDialog(t("رفض طلب الحساب","Reject registration"),
+        '<form><label>'+t("سبب الرفض","Reason for rejection")+'<textarea name="reason" rows="3" required maxlength="2000"></textarea></label><button class="return-report">'+t("تأكيد رفض الحساب","Confirm rejection")+'</button></form>');
+      const form=dialog.querySelector("form");
+      reason=await new Promise(resolve=>{
+        dialog.addEventListener("close",()=>resolve(""),{once:true});
+        form.onsubmit=event=>{
+          event.preventDefault();
+          const value=form.elements.reason.value.trim();
+          if(!value){form.elements.reason.focus();return;}
+          resolve(value);dialog.close();
+        };
+      });
+      if(!reason)return;
     }
-    const controls=e.currentTarget.closest(".controls").querySelectorAll("button");
     controls.forEach(b=>b.disabled=true);
     try{
       await api("department/"+action,{username:a.username,reason});
@@ -337,11 +345,7 @@ function registrations(){
 }
 async function rejectedRequests(){
   const page=document.querySelector("#page");
-  const reports=state.reports.filter(r=>r.stage==="rejected");
-  page.innerHTML=heading(t("الطلبات المرفوضة","Rejected requests"),"")+'<section class="panel"><h2>'+t("البلاغات","Incident reports")+'</h2>'+(
-    reports.map((r,i)=>'<article class="rejection-row"><div><strong dir="ltr">'+esc(r.id)+'</strong><small>'+esc(r.rejection_reason)+'</small></div>'+button(t("ⓘ تفاصيل","ⓘ Details"),"rejected-report-"+i,"outline")+'</article>').join("")||'<p>'+t("لا توجد بلاغات مرفوضة.","No rejected reports.")+'</p>')+'</section>';
-  reports.forEach((r,i)=>on("rejected-report-"+i,"click",()=>openReport(r.id)));
-  if(!["admin","manager"].includes(state.profile.role))return;
+  page.innerHTML=heading(t("طلبات الحسابات المرفوضة","Rejected registrations"),"");
   try{
     const entries=await api("rejected-registrations");
     if(current!=="rejected" || !page.isConnected)return;
@@ -382,7 +386,7 @@ function qualityDashboard(){
     const closed=filtered.filter(r=>r.stage==="closed");
     const measured=filtered.filter(r=>["met","late","overdue"].includes(r.deadlines?.receipt?.state));
     const met=measured.filter(r=>r.deadlines.receipt.state==="met");
-    const late=filtered.filter(r=>!["closed","returned","rejected"].includes(r.stage)&&Object.values(r.deadlines||{}).some(d=>d.state==="overdue"));
+    const late=filtered.filter(r=>!["closed","returned"].includes(r.stage)&&Object.values(r.deadlines||{}).some(d=>d.state==="overdue"));
     const percent=(n,total)=>total?Math.round(n*100/total)+"%":"—";
     const cards=[[t("إجمالي البلاغات","Total reports"),filtered.length,filtered],[t("نسبة البلاغات المغلقة","Closure rate"),percent(closed.length,filtered.length),closed],
       [t("الالتزام بمهلة الاستلام","On-time receipt"),percent(met.length,measured.length),met],[t("متأخرة حاليًا","Currently overdue"),late.length,late]];
@@ -783,7 +787,7 @@ function overview() {
   const groups=[
     ["all",t("كل البلاغات","All reports"),reports],
     ...(state.profile.role==="admin"?[]:[["action",t("تحتاج إجراء منك","Your action needed"),reports.filter(needsAction)]]),
-    ["open",t("قيد المتابعة","In progress"),reports.filter(r=>!["closed","returned","rejected"].includes(r.stage))],
+    ["open",t("قيد المتابعة","In progress"),reports.filter(r=>!["closed","returned"].includes(r.stage))],
     ["closed",t("المغلقة","Closed"),reports.filter(r=>r.stage==="closed")]
   ];
   if (state.profile.role==="risk") groups.push(["late",t("تجاوزت المهلة","Overdue"),flagged]);
@@ -1126,8 +1130,8 @@ function sectionSummary(n,record,r) {
   return '<section class="panel summary"><h2><b>'+n+'</b> '+tr(schema.sections[n].label)+'</h2><dl>'+values+'</dl>'+(!(values||extra)?'<p class="muted">—</p>':"")+extra+'</section>';
 }
 function workflow(r) {
-  const order=r.workflow===2 ? ["intake","assessment","review","response","feedback","closed"] : Object.keys(stages).filter(step=>!["intake","returned","rejected"].includes(step));
-  if (["returned","rejected"].includes(r.stage)) return "";
+  const order=r.workflow===2 ? ["intake","assessment","review","response","feedback","closed"] : Object.keys(stages).filter(step=>!["intake","returned"].includes(step));
+  if (["returned"].includes(r.stage)) return "";
   const index=order.indexOf(r.stage);
   const responsibleDepartment=r.sections["1"]?.[r.stage==="response"?"responding":"reporting"];
   const department=field(1,"reporting").choices[responsibleDepartment];
@@ -1149,11 +1153,11 @@ function detail() {
   const ownerNotice=r.role==="risk" && r.owner_flag_count?
     '<div class="owner-flag-actions">'+button((hiddenAlert?t("عرض أوسمة الحساب","View account flags"):t("مراجعة حساب المُبلّغ الموسوم","Review flagged reporter account"))+" ("+r.owner_flag_count+")","inspect-owner","outline")+
     (hiddenAlert?"":button(t("إخفاء التنبيه","Dismiss alert"),"dismiss-owner","outline"))+'</div>':"";
-  const numbers=["risk","admin"].includes(r.role)?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:r.stage==="rejected"?[17]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
+  const numbers=["risk","admin"].includes(r.role)?[...Array.from({length:15},(_,i)=>i+1),...(r.stage==="returned"?[16]:[])]:Object.keys(r.sections).map(Number).sort((a,b)=>a-b);
   document.querySelector("#page").innerHTML=heading(r.id,tr((r.workflow===2?schema.workflow_labels:stages)[r.stage]))+
     '<p class="print-confidential">'+esc(facilityLabel())+'</p>'+workflow(r)+'<div class="controls">'+
     button(t("طباعة / حفظ PDF","Print / Save PDF"),"print","outline")+
-    r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i,["return","reject-report"].includes(a)?"return-report":"")).join("")+(r.can_flag_owner!==undefined?button(t("وسم البلاغ","Flag report"),"manage-flag","outline"):"")+'</div><div id="action-area"></div>'+
+    r.actions.map((a,i)=>button(tr(actions[a]),"action-"+i,a==="return"?"return-report":"")).join("")+(r.can_flag_owner!==undefined?button(t("وسم البلاغ","Flag report"),"manage-flag","outline"):"")+'</div><div id="action-area"></div>'+
     (r.flag||ownerNotice?'<aside class="'+(hiddenAlert&&!r.flag?'quiet-flag':'panel private-marker')+'">'+(r.flag?esc(r.flag.kind==="duplicate"?t("مكرر","Duplicate")+" · "+r.flag.original:t("اشتباه إساءة استخدام","Suspected misuse"))+' · '+esc(r.flag.reason):"")+
       ownerNotice+'</aside>':"")+
     (Object.keys(r.deadlines).length?'<div class="sla-strip panel">'+deadlineHTML(r)+'</div>':"")+

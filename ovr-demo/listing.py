@@ -6,7 +6,6 @@ def page(db,role,account,department,query):
     stage=arg("stage")
     rows=db.execute("""
         SELECT rowid AS cursor,id,stage,owner,NULL AS token,timeline,
-          json_extract(sections,'$."17".reason') AS rejection_reason,
           json_extract(sections,'$."1".reporting') AS reporting,
           json_extract(sections,'$."1".responding') AS responding,
           json_extract(sections,'$."10".category') AS categories,
@@ -23,7 +22,7 @@ def page(db,role,account,department,query):
         AND (?='' OR substr(json_extract(timeline,'$.create'),1,10)>=?)
         AND (?='' OR substr(json_extract(timeline,'$.create'),1,10)<=?)
         AND (? IN ('admin','risk') OR owner=? OR (?='manager' AND
-        ((stage NOT IN ('intake','returned','rejected') AND json_extract(sections,'$."1".reporting')=?) OR
+        ((stage NOT IN ('intake','returned') AND json_extract(sections,'$."1".reporting')=?) OR
          (stage IN ('response','release','feedback','closed') AND json_extract(sections,'$."1".responding')=?))))
         ORDER BY rowid DESC LIMIT ?
     """,(cursor,stage,stage,arg("q"),arg("from"),arg("from"),arg("to"),arg("to"),role,account,role,department,department,limit+1)).fetchall()

@@ -471,3 +471,48 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
 .rejection-row{display:flex;align-items:center;justify-content:space-between;gap:.8rem}
 .rejection-row small,.rejection-entry small{display:block;font-size:.87rem;color:#695150;white-space:pre-wrap;overflow-wrap:anywhere}
 .rejection-entry summary{color:#106965;cursor:pointer}
+
+@media screen {
+  :root{--canvas:#f4f8f8;--line:#d7e4e5;--surface-shadow:0 8px 28px -18px #143f50aa}
+  body{background:radial-gradient(ellipse at 88% 0%,#e1f1ef 0,transparent 49rem),var(--canvas)}
+  body>header{border-block-start:4px solid #0b8279;box-shadow:0 4px 22px #143c4810}
+  .brand small{letter-spacing:.015em}
+  .access-card,.panel,.about-site,.admin-row,.request-card,.directory-dialog{box-shadow:var(--surface-shadow)}
+  .access-intro,.profile,.admin-hero,.account-hero,.page-title{
+    background:radial-gradient(ellipse at 90% 4%,#257776 0,transparent 49%),linear-gradient(125deg,#102e43,#14535d);
+    color:white;border-radius:1.35rem
+  }
+  .access-card,.access-intro{padding:clamp(1.4rem,4vw,3rem)}
+  .panel,.access-card,.about-site{border-color:var(--line)}
+  .panel h2,.access-card h2{line-height:1.55}
+  .report-row{padding:.9rem 1rem;border-inline-start:3px solid #c4dbd8}
+  .report-row:hover,.report-row:focus-visible{background:#f1f8f7;border-inline-start-color:var(--brand)}
+  .report-row .row-arrow{color:var(--brand)}
+  .report-filters{gap:.55rem}
+  .report-filters button{border-radius:2rem;padding-inline:.9rem}
+  .report-filters button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--brand)}
+  .workflow li.current{box-shadow:inset 0 -3px 0 #17776c}
+  fieldset.panel{padding:clamp(1rem,2.2vw,1.8rem)}
+  fieldset legend{border:1px solid #c1dfda;border-radius:1rem;padding:.35rem .9rem}
+  input:focus-visible,textarea:focus-visible,select:focus-visible{outline-offset:2px;outline-width:2px}
+  .admin-tiles .admin-tile,.quality-chart,.dept-grid article{border-color:var(--line);box-shadow:var(--surface-shadow)}
+  .request-card[open],.rejection-entry:has(details[open]){border-color:#96bdb8}
+  .rejection-entry{padding:1rem 1.2rem;border:1px solid var(--line);border-radius:1rem;margin-block:.7rem;background:#fff}
+  .rejection-entry small{margin:.35rem 0 .6rem}
+  .rejection-entry dl{display:grid;grid-template-columns:minmax(6rem,1fr) 2fr;gap:.65rem 1rem;padding-block-start:1rem;border-top:1px solid var(--line)}
+  .rejection-entry dd{margin:0;overflow-wrap:anywhere}
+  .about-site .about-credit{display:grid;justify-content:stretch;background:#edf4f7}
+  .about-credit .developer-profile{display:flex;align-items:center;gap:1rem;width:min(100%,29rem);min-height:6.25rem;
+    padding:1.15rem 1.4rem;margin:0;color:#fff;background:linear-gradient(120deg,#084d91,#0a66c2);border:0;
+    border-radius:1rem;text-align:left;text-decoration:none;box-shadow:0 8px 22px -12px #094a87}
+  .developer-profile .linkedin-mark{display:grid;place-items:center;border-radius:.35rem;background:white;color:#0a66c2;
+    width:2.75rem;height:2.75rem;font:bold 1.8rem/1 Arial,sans-serif}
+  .developer-profile strong,.developer-profile small{display:block;color:white}
+  .developer-profile strong{font-size:1.22rem}
+  .developer-profile span:last-child{margin-left:auto;font-size:1.35rem}
+  .developer-profile:hover{background:#064988}
+  @media(prefers-reduced-motion:no-preference){
+    button,.developer-profile{transition:background-color .16s,border-color .16s,box-shadow .16s}
+    .admin-tile:hover,.quality-card:hover{box-shadow:0 7px 22px #103d4820}
+  }
+}

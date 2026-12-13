@@ -131,10 +131,17 @@ def test_hospital_workflow(portal,monkeypatch):
     assert api(risk,"reporter-details",dict(id=anon))["email"]==body["5"]["email"]
     api(risk,"action",dict(id=ref["id"],action="return",**{"16":{"reason":"Add a detail"}}))
     api(guest,"action",dict(**ref,action="resubmit",**{"4":{"description":"Corrected narrative"}}))
-    api(risk,"action",dict(id=ref["id"],action="reject-report"),400)
-    api(risk,"action",dict(id=ref["id"],action="reject-report",**{"17":{"reason":"Duplicate case"}}))
-    assert api(guest,"report",ref)["sections"]["17"]["reason"]=="Duplicate case"
-    assert next(r for r in api(risk,"state")["reports"] if r["id"]==ref["id"])["rejection_reason"]=="Duplicate case"
+    api(risk,"action",dict(id=ref["id"],action="reject-report"),403)
+    corrected=api(risk,"report",dict(id=ref["id"]))
+    assert corrected["stage"]=="intake" and corrected["actions"]==["route","return"]
+    # Upgrade a report rejected in the prior release and verify the tracking key still works.
+    with app.connect() as db:
+        db.execute("""UPDATE reports SET stage='rejected',sections=json_set(sections,'$."17".reason','Update location') WHERE id=?""",(ref["id"],))
+    app.init()
+    app.init()
+    restored=api(guest,"report",ref)
+    assert restored["actions"]==["resubmit"] and restored["sections"]["16"]["reason"]=="Update location"
+    api(guest,"action",dict(**ref,action="resubmit",**{"4":{"description":"Updated location details"}}))
     api(guest,"register",dict(signup,username="applicant"))
     api(actors["head"],"department/reject",dict(username="applicant"),400)
     api(actors["head"],"department/reject",dict(username="applicant",reason="Wrong unit"))

@@ -213,7 +213,6 @@ SECTIONS = {
  12: section("مصفوفة المخاطر","Risk matrix",field("impact","الأثر","Impact","select",IMPACT),field("likelihood","الاحتمالية","Likelihood","select",LIKELIHOOD)),
  13: section("خطة منع التكرار","Recurrence prevention plan",field("immediate","الإجراءات الفورية","Immediate actions","area"),field("planned","المتابعة المخططة","Planned follow-up","area"),*sign()),
  14: feedback("مراجعة الرد من المُبلّغ","Reporter feedback",False),
- 17: section("رفض البلاغ","Report rejection",field("reason","سبب رفض البلاغ","Reason for rejection","area")),
  16: section("إرجاع البلاغ","Return report",field("reason","سبب الإرجاع للمُبلّغ","Reason shown to the reporter","area")),
  15: feedback("مراجعة الرد من المدير المباشر","Direct manager feedback"),
 }

@@ -199,6 +199,16 @@ def init():
             db.execute("UPDATE account_controls SET department=? WHERE role='risk' AND department IS NULL", (quality,))
         db.execute("CREATE TABLE IF NOT EXISTS rejected_registrations "
                    "(id INTEGER PRIMARY KEY, department INTEGER, role TEXT, details TEXT NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL)")
+        # Restore the correction path for reports from the release that offered final rejection.
+        for report in db.execute("SELECT id,sections,timeline FROM reports WHERE stage='rejected'").fetchall():
+            sections=json.loads(report["sections"])
+            timeline=json.loads(report["timeline"])
+            sections["16"]=sections.pop("17",None) or sections.get("16",{})
+            timeline["return"]=timeline.get("reject-report") or timeline.get("return") or timeline["create"]
+            db.execute("UPDATE reports SET stage='returned',sections=?,timeline=? WHERE id=?",
+                       (json.dumps(sections),json.dumps(timeline),report["id"]))
+        db.execute("UPDATE OR IGNORE mail_queue SET stage='returned' WHERE stage='rejected'")
+        db.execute("DELETE FROM mail_queue WHERE stage='rejected'")
         for table in ("mail_queue",):
             if "failed" not in {r["name"] for r in db.execute("PRAGMA table_info("+table+")")}:
                 db.execute("ALTER TABLE "+table+" ADD COLUMN failed INTEGER NOT NULL DEFAULT 0")
@@ -551,7 +561,7 @@ def access(row, s, account, token, role, department, verified=False):
         return "owner"
     if role == "risk":
         return role
-    if role == "manager" and department == s["1"]["reporting"] and row["stage"] not in ("intake","returned","rejected"):
+    if role == "manager" and department == s["1"]["reporting"] and row["stage"] not in ("intake","returned"):
         return role
     if role == "manager" and department == s["1"]["responding"] and row["stage"] in ("response","release","feedback","closed"):
         return "responding"
@@ -559,7 +569,7 @@ def access(row, s, account, token, role, department, verified=False):
 
 
 def actions_for(row, s, role, timeline):
-    if role == "admin" or row["stage"]=="rejected": return []
+    if role == "admin": return []
     if row["stage"]=="returned": return ["resubmit"] if role=="owner" else []
     if timeline.get("workflow") == 2:
         stage = row["stage"]
@@ -577,7 +587,7 @@ def actions_for(row, s, role, timeline):
                 continue
             available.append(action)
         if role == "risk" and stage == "intake":
-            available.extend(("return","reject-report"))
+            available.append("return")
         return available
     allowed = [action for action, (stage, actor, fields, _) in ACTIONS.items()
                if stage == row["stage"] and (actor == role or (action == "respond" and role == "manager"
@@ -588,18 +598,18 @@ def actions_for(row, s, role, timeline):
     if role == "risk" and "receive" not in timeline and row["stage"] != "closed":
         allowed.insert(0, "receive")
     if role == "risk" and row["stage"] == "assessment" and "assess" not in timeline:
-        allowed.extend(("return","reject-report"))
+        allowed.append("return")
     return allowed
 
 
 def view(row, s, role, timeline):
     permitted = {
-        "admin": range(1,18),
-        "risk": range(1,18),
+        "admin": range(1,17),
+        "risk": range(1,17),
 
         "manager": (1,2,3,4,6,7,8,9,10,11,12,13,15),
         "responding": (1,3,10,13),
-        "owner": (*range(1,5),6,14,16,17,*( (13,) if row["stage"] in ("feedback", "closed") else () )),
+        "owner": (*range(1,5),6,14,16,*( (13,) if row["stage"] in ("feedback", "closed") else () )),
     }[role]
     visible = {str(n): s[str(n)] for n in permitted if str(n) in s}
     if row["token"] and "5" in visible:
@@ -626,7 +636,7 @@ def view(row, s, role, timeline):
     return dict(id=row["id"], stage=row["stage"], sections=visible,
                 created=timeline["create"], closed_at=timeline.get("close") if row["stage"] == "closed" else None, workflow=timeline.get("workflow",1), role=role, actions=actions_for(row,s,role,timeline),
                 score=score(s) if role in ("risk","manager","admin") else None,
-                deadlines=deadlines(s,timeline) if row["stage"] not in ("rejected","returned") and role in ("risk","manager","admin") else {})
+                deadlines=deadlines(s,timeline) if row["stage"] != "returned" and role in ("risk","manager","admin") else {})
 
 
 def mail_enabled():
@@ -651,7 +661,7 @@ def mail_recipients(db, row, sections, event):
         lead = role=="risk" and person["username"].lower() in leads
         eligible = {"receipt":owner, "intake":role=="risk", "assessment":head,
                     "review":lead, "response":responding, "feedback":owner or head,
-                    "ready":lead, "closed":owner or head or responding or lead, "returned":owner, "rejected":owner}
+                    "ready":lead, "closed":owner or head or responding or lead, "returned":owner}
         if eligible.get(event) and isinstance(person["email"],str) and re.fullmatch(
                 r"[A-Za-z0-9._+%-]+@(?:moh\.gov\.sa|hhc\.med\.sa)",person["email"],re.I):
             recipients[person["account"]] = person["email"]
@@ -1082,8 +1092,8 @@ class Handler(BaseHTTPRequestHandler):
                 if role:
                     can_assess=role in ("risk","manager","admin")
                     reports.append(dict(id=row["id"],stage=row["stage"],created=timeline["create"],closed_at=timeline.get("close"),
-                        rejection_reason=row["rejection_reason"] if row["stage"]=="rejected" else None,actions=actions_for(row,sections,role,timeline),score=score(sections) if can_assess else None,
-                        deadlines=deadlines(sections,timeline) if can_assess and row["stage"] not in ("rejected","returned") else {},
+                        actions=actions_for(row,sections,role,timeline),score=score(sections) if can_assess else None,
+                        deadlines=deadlines(sections,timeline) if can_assess and row["stage"] != "returned" else {},
                         reporting=row["reporting"],categories=json.loads(row["categories"] or "[]") if role=="admin" else [],
                         flagged=bool(row["flagged"]) if role=="risk" else False))
             stats = None
@@ -1187,7 +1197,7 @@ class Handler(BaseHTTPRequestHandler):
             if row["stage"]=="returned" and account and account==row["owner"]:
                 result["sections"]["5"]=s["5"]
             if account is None or (token and account!=row["owner"] and role=="owner"):
-                result["sections"] = {n:unit for n,unit in result["sections"].items() if n in ("11","13","14","16","17")}
+                result["sections"] = {n:unit for n,unit in result["sections"].items() if n in ("11","13","14","16")}
             if role in ("admin","risk"):
                 flag = db.execute("SELECT kind,reason,original,flagged_owner IS NOT NULL AS mark_owner FROM report_flags WHERE report=?", (identifier,)).fetchone()
                 result["flag"] = dict(flag) if flag else None
@@ -1228,10 +1238,7 @@ class Handler(BaseHTTPRequestHandler):
         if action not in actions_for(row,s,role,timeline):
             raise PermissionError()
         stage = row["stage"]
-        if action=="reject-report":
-            s["17"]=validate(17,payload,s)
-            stage="rejected"
-        elif action == "return":
+        if action == "return":
             s["16"] = validate(16,payload,s)
             stage = "returned"
         elif action=="resubmit":
