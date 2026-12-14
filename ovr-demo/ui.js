@@ -230,10 +230,10 @@ function aboutSite(){
 }
 function login() {
   document.querySelector("#page").innerHTML='<div class="access-layout">'+
-    '<section class="access-intro"><div class="portal-illustration" aria-hidden="true"><div class="record-sheet"><i></i><b></b><b></b><b></b></div><span>✓</span></div><div class="access-copy"><bdi class="portal-monogram" lang="en">OVR</bdi><h1>'+
+    '<section class="access-intro"><div class="access-copy"><bdi class="portal-code" lang="en">OVR</bdi><h1>'+
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
     t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
-    '</p><div class="guest-actions">'+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</div></div></section><section class="access-card"><div class="signin-symbol" aria-hidden="true">↳</div><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
+    '</p><div class="guest-actions">'+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</div></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
@@ -372,7 +372,7 @@ function qualityDashboard(){
   const pick=(key,label,options)=>'<label>'+label+'<select id="q-'+key+'">'+options+'</select></label>';
   const box=document.createElement("section");
   box.className="quality-board";
-  page.querySelector(".admin-tiles").before(box);
+  page.querySelector(".admin-tiles").after(box);
   box.innerHTML='<div class="quality-heading"><h2>'+t("لوحة أداء الجودة","Quality performance")+'</h2><button class="outline" id="q-open">'+t("عرض السجل المحدد","View matching reports")+'</button></div><div class="quality-controls">'+
     pick("period",t("فترة رفع البلاغ","Submission period"),choices([["30",t("آخر ٣٠ يومًا","Last 30 days")],["90",t("آخر ٩٠ يومًا","Last 90 days")]],t("كل الفترات","All time")))+
     pick("department",t("القسم المُبلّغ","Reporting department"),choices(ids.map(id=>[id,tr(departments[id])]),t("كل الأقسام","All departments")))+
@@ -552,6 +552,7 @@ async function administration() {
         '<label>'+t("كلمة مرور جديدة (اختياري)","New password (optional)")+'<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>'+
         '</div></fieldset><div class="edit-footer"><button type="submit">'+t("حفظ الحساب","Save account")+'</button>'+button(t("حذف الحساب","Delete account"),"delete-user","return-report")+'</div></form></template></div>';
     }).join(""):'<p>'+t("لا توجد نتائج.","No results.")+'</p>';
+    if(accounts.length)list.insertAdjacentHTML("afterbegin",'<div class="admin-row-grid directory-columns" aria-hidden="true">'+[t("الحساب","Account"),t("القسم","Department"),t("الدور","Role"),t("الحالة","Status")].map(label=>'<span>'+label+'</span>').join("")+'</div>');
     list.insertAdjacentHTML("beforeend",pager.footer);pager.bind();
     for(const a of pager.items)on("account-"+a.username,"click",e=>{
       const dialog=directoryDialog(tr(a.names),e.currentTarget.closest(".admin-row").querySelector("template").innerHTML);
@@ -891,8 +892,8 @@ function overview() {
     ).join("")+'</div>'+
     '<div class="inbox-head"><h2>'+ (all?t("قائمة البلاغات","Report list"):t("آخر ثلاثة بلاغات","Latest three reports"))+'</h2>'+(all?"":button(t("عرض كل البلاغات","View all reports"),"all-reports","outline"))+'</div>'+
     (all?'<div class="admin-filters"><label>'+t("بحث برقم البلاغ أو القسم","Search by number or department")+'<input id="inbox-query" type="search"></label><label>'+t("تاريخ الرفع من","Submitted from")+'<input id="inbox-from" type="date"></label><label>'+t("إلى","Through")+'<input id="inbox-to" type="date"></label></div><p id="inbox-count" role="status"></p>':"")+
-    (visible.length ? visible.map((r,i)=>'<button class="report-row" id="report-'+i+'"><span class="row-title"><b dir="ltr">'+esc(r.id)+
-      '</b><small>'+esc(tr(depts[r.reporting]))+' · '+dateTime(r.created)+'</small></span><span class="row-states"><span class="pill">'+
+    (visible.length ? '<div class="inbox-columns" aria-hidden="true"><span>'+t("رقم البلاغ","Reference")+'</span><span>'+t("القسم المُبلّغ","Reporting department")+'</span><span>'+t("تاريخ الرفع","Submitted")+'</span><span>'+t("حالة البلاغ","Status")+'</span></div>'+visible.map((r,i)=>'<button class="report-row" id="report-'+i+'"><b class="row-id" dir="ltr">'+esc(r.id)+
+      '</b><span class="row-department">'+esc(tr(depts[r.reporting]))+'</span><time class="row-date">'+dateTime(r.created)+'</time><span class="row-states"><span class="pill">'+
       tr(stages[r.stage])+'</span>'+(needsAction(r)?'<span class="pill pending-action">'+t("بانتظار إجراء منك","Your action needed")+'</span>':"")+
       (flagged.includes(r)?'<span class="pill extreme">'+t("تجاوز المهلة","Overdue")+'</span>':"")+'</span><span class="row-arrow" aria-hidden="true">›</span></button>').join("") :
       '<div class="empty-state"><span aria-hidden="true">✓</span><p>'+t("لا توجد بلاغات في هذا العرض.","No reports in this view.")+'</p></div>')+'</section>';
