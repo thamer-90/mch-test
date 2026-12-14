@@ -610,11 +610,6 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
   .profile p,.page-title p,.admin-hero p,.account-hero p,.account-hero span,.profile-date{color:#4c6572}
   .admin-hero button{background:var(--brand);color:white}
   .access-layout{max-width:66rem;padding:0;gap:0;border:1px solid #cbd8dd;background:white;overflow:hidden;box-shadow:0 14px 38px -28px #1c414f80}
-  .access-intro{min-height:26rem;justify-content:center;border-radius:0;background:linear-gradient(112deg,#163646,#105953);box-shadow:none;padding:clamp(1.4rem,4vw,3.4rem)}
-  .portal-code{display:block;text-align:start;direction:inherit;color:#bedad8;font:650 1rem/1.5 system-ui;letter-spacing:.12em}
-  .access-copy h1{font-size:clamp(1.85rem,3.2vw,2.85rem);line-height:1.35;margin:.6rem 0}
-  .access-copy p{color:#def0ef;font-size:1rem}
-  .access-copy .guest-actions{border-block-start:1px solid #ffffff40;padding-block-start:1.2rem}
   .access-card{align-self:center;padding:clamp(1.4rem,3vw,2.8rem);border:0;border-radius:0;box-shadow:none}
   .access-card h2:after{display:none}
   .access-card #login input{background:white}
@@ -651,7 +646,7 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
   .account-menu,.directory-dialog,.confirm-action-dialog{border-radius:10px}
   .account-contact-fields :is(input,select){background:white}
   @media(max-width:780px){
-    .access-intro{min-height:0;padding:1.5rem}.access-card{width:100%}
+    .access-card{width:100%}
     .directory-columns,.inbox-columns{display:none}
     .inbox .report-row{grid-template-columns:minmax(0,1fr) auto;gap:.35rem .7rem}
     .inbox .row-id,.inbox .row-department,.inbox .row-date{grid-column:1}
