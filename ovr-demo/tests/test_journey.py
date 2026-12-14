@@ -67,12 +67,18 @@ def test_hospital_workflow(portal,monkeypatch):
         data=dict(action=action,id=rid)
         for n in app.CURRENT_ACTIONS[action][2]:
             data[str(n)]={f["key"]:{"select":0,"multi":[0],"date":dt[:10],"digits":"123"}.get(f["kind"],"feedback") for f in app.SECTIONS[n]["fields"] if f["required"]}
-        if action=="review":data["11"]["reply"]="For the reporter"
+        if action=="review":
+            data["11"].update(reply="For the reporter",received_24h=1,received_10d=0,sent_2d=1,closed=0,notes="early closure")
+
         if action=="assess":data["7"]["harm"]=1
         if action=="reporter-feedback":data["14"]["satisfied"]=1
         if action=="close":
             api(c,"action",data,400);data["11"]["notes"]="review complete"
         api(c,"action",data)
+        if action=="review":
+            unit=api(c,"report",dict(id=rid))["sections"]["11"]
+            assert unit["received_24h"]==0 and unit["closed"]==1
+            assert all(key not in unit for key in ("received_10d","sent_2d","notes"))
     signed=api(actors["risk"],"report",dict(id=rid))["sections"]["8"]
     assert signed["name"]==signed["signature"]=="head" and signed["badge"]=="23456" and signed["date"]==dt[:10]
     # Deliver only after closure to exercise delayed workers and distinct event snapshots.

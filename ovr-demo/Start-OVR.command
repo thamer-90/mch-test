@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-name=ovr-review-focus-local
-image=ovr-security-review-local:focus1
+name=ovr-review-atlas-local
+image=ovr-security-review-local:atlas1
 if ! command -v docker >/dev/null; then
   if [[ -x /Applications/Docker.app/Contents/Resources/bin/docker ]]; then
     export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
@@ -24,6 +24,9 @@ configure_mail(){
   docker run --rm -it --platform linux/amd64 -v ovr-review-local-keys:/data "$image" python /app/configure_review_mail.py
 }
 stop_previous(){
+  if [[ "$(docker inspect -f '{{index .Config.Labels "ovr.local.review"}}' ovr-review-focus-local 2>/dev/null || true)" == "focus1" ]]; then
+    docker stop ovr-review-focus-local >/dev/null
+  fi
   if [[ "$(docker inspect -f '{{index .Config.Labels "ovr.local.review"}}' ovr-review-studio-local 2>/dev/null || true)" == "studio1" ]]; then
     docker stop ovr-review-studio-local >/dev/null
   fi
@@ -60,7 +63,7 @@ stop_previous(){
 }
 if docker container inspect "$name" >/dev/null 2>&1; then
   label=$(docker inspect -f '{{index .Config.Labels "ovr.local.review"}}' "$name")
-  [[ "$label" == "focus1" ]] || { echo "Container name is already in use."; exit 1; }
+  [[ "$label" == "atlas1" ]] || { echo "Container name is already in use."; exit 1; }
   if [[ "${1:-}" == "--smtp" ]]; then configure_mail; docker stop "$name" >/dev/null; fi
   stop_previous
   docker start "$name" >/dev/null
@@ -92,7 +95,7 @@ print("Local configuration is ready.")
 '
   if [[ "${1:-}" == "--smtp" ]]; then configure_mail; fi
   stop_previous
-  docker run -d --platform linux/amd64 --name "$name" --label ovr.local.review=focus1 \
+  docker run -d --platform linux/amd64 --name "$name" --label ovr.local.review=atlas1 \
     -p 127.0.0.1::8765 -e OVR_PUBLIC=0 \
     -v ovr-review-local-keys:/keys:ro -v ovr-review-local-db:/data "$image" python -c '
 import json, os, sys

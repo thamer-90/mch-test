@@ -468,7 +468,7 @@ def validate(number, payload, sections, departments=None):
             continue
         if number == 2 and (key == "employee_number" or (key=="employee_department" and raw.get("setting")!=2)):
             continue
-        if number == 7 and key == "harm" and raw.get("injury") != 0:
+        if number == 7 and key == "harm":
             continue
         if number == 7 and key == "injury_types" and raw.get("injury") != 0:
             continue
@@ -476,11 +476,13 @@ def validate(number, payload, sections, departments=None):
             raw.get("medication") is True if number == 7 else 6 in result.get("category", [])
         ):
             continue
+        if number == 11 and key not in ("register","reply"):
+            continue
         value = raw.get(key)
         if kind == "check":
             result[key] = value is True
         elif value in (None, "", []):
-            if field["required"] or (number==7 and key=="harm" and raw.get("injury")==0):
+            if field["required"]:
                 raise Invalid("required")
         elif kind in ("select", "multi"):
             values = value if kind == "multi" else [value]
@@ -620,17 +622,24 @@ def view(row, s, role, timeline):
         visible["11"] = {k:v for k,v in visible["11"].items() if k != "reply"}
     if role == "owner" and row["stage"] in ("feedback", "closed") and s.get("11", {}).get("reply"):
         visible["11"] = {"reply":s["11"]["reply"]}
-    if role in ("admin","risk") and "11" in visible:
-        checks = {"receipt":"received_24h", "response":"received_10d", "feedback":"sent_2d"}
-        unit = {"closed":0 if row["stage"] == "closed" else 1, **visible["11"]}
-        if row["stage"] == "closed":
-            unit["closed"] = 0
-        for key, record in deadlines(s,timeline).items():
-            if key in checks and record["state"] in ("met","late","overdue") and row["stage"] != "returned":
-                unit[checks[key]]=0 if record["state"] == "met" else 1
-        if "review" in timeline and (score(s) or 0) > 6:
-            unit.setdefault("received_10d",2)
-        visible["11"] = unit
+    if role in ("admin","risk","manager") and ("11" in visible or (role=="risk" and row["stage"]=="review")):
+        unit=dict(visible.get("11",{}))
+        for key in ("received_24h","received_10d","sent_2d"):
+            unit.pop(key,None)
+        checks=deadlines(s,timeline)
+        for event,key in (("receipt","received_24h"),("response","received_10d"),("feedback","sent_2d")):
+            status=checks.get(event,{}).get("state")
+            if status in ("met","late","overdue"):
+                unit[key]=0 if status=="met" else 1
+        if timeline.get("workflow")==2:
+            # Submission and delivery to the risk inbox commit together. Human acknowledgement has its own SLA.
+            submitted=timeline_date(timeline.get("resubmit",timeline["create"]))
+            delivered=timeline_date(timeline.get("risk_inbox_at",submitted.isoformat()))
+            unit["received_24h"]=0 if delivered<=submitted+timedelta(hours=24) else 1
+        if (score(s) or 0)>6:
+            unit["received_10d"]=2
+        unit["closed"]=0 if row["stage"]=="closed" else 1
+        visible["11"]=unit
     if role == "owner" and "13" in visible:
         visible["13"] = {k:v for k,v in visible["13"].items() if k in ("immediate","planned")}
     return dict(id=row["id"], stage=row["stage"], sections=visible,
@@ -1152,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not db.execute("SELECT 1 FROM reports WHERE id = ?", (identifier,)).fetchone():
                     break
             token = create_tracking_key() if anonymous else None
-            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,encode(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"workflow":2})))
+            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,?)", (identifier,account if account and account_role == "reporter" else None,encode(token) if token else None,json.dumps(s),"intake",json.dumps({"create":at,"risk_inbox_at":at,"workflow":2})))
             db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier,"create","anonymous" if anonymous else account,at))
             for event in ("receipt","intake"):
                 enqueue_mail(db,identifier,s,event,at)
@@ -1257,6 +1266,7 @@ class Handler(BaseHTTPRequestHandler):
             if not any(str(n) in payload for n in (1,3,2,4,6)): raise Invalid("required")
             stage="intake" if timeline.get("workflow")==2 else "assessment"
             timeline.pop("receive",None)
+            if stage=="intake": timeline["risk_inbox_at"]=at
             db.execute("DELETE FROM mail_queue WHERE report=? AND stage IN ('returned','intake','assessment')",(identifier,))
         elif action != "receive":
             transitions = CURRENT_ACTIONS if timeline.get("workflow") == 2 else ACTIONS
@@ -1293,6 +1303,8 @@ class Handler(BaseHTTPRequestHandler):
                 stage = row["stage"]
         if action == "route":
             timeline["receive"] = at
+        if action=="respond" and stage=="feedback":
+            timeline.setdefault("feedback_sent",at)
         timeline[action] = at
         db.execute("UPDATE reports SET sections=?, stage=?, timeline=? WHERE id=?", (json.dumps(s),stage,json.dumps(timeline),identifier))
         db.execute("INSERT INTO audit (report,action,actor,at) VALUES (?,?,?,?)", (identifier, action, "anonymous" if role=="owner" and row["token"] else account, at))

@@ -586,3 +586,32 @@ body:has(.confirm-action-dialog[open]){overflow:hidden}
   .ovr-document-meta{border-radius:2mm}
   .ovr-document-section h2{border-radius:1mm}
 }
+
+@media screen{
+  .access-layout{max-width:1150px;align-items:stretch;gap:0;padding:0;overflow:hidden;border-radius:1.65rem;background:#fff;border:1px solid #cbdfdc;box-shadow:0 22px 68px -34px #144d58aa}
+  .access-intro{min-height:33rem;border-radius:0;padding:clamp(1.6rem,4vw,3.5rem);color:#113c45;box-shadow:none;background-color:#e3f4ee;background-image:radial-gradient(#4e8e7c39 .9px,transparent 1px),linear-gradient(145deg,#f3fbf5,#cbe8df);background-size:14px 14px,100% 100%}
+  .access-copy{position:relative;max-width:34rem}
+  .portal-monogram{display:block;font:700 .83rem/1.5 system-ui;letter-spacing:.26em;color:#216b61}
+  .access-copy h1{margin:.55rem 0 .7rem;max-width:15ch;font-size:clamp(2.15rem,4.6vw,3.9rem);line-height:1.18;letter-spacing:-.025em}
+  .access-copy p{color:#365e63;max-width:42ch}
+  .access-intro .guest-actions{padding-top:1rem;border-top:1px solid #9fbfb7}
+  .access-intro .guest-actions button{background:#ffffffde;color:#18534f;border:1px solid #b4d2c9}
+  .access-intro .guest-actions button:hover{background:white;color:#10443f}
+  .portal-illustration{position:relative;align-self:flex-end;width:9rem;height:7rem;margin-block-end:auto;direction:ltr}
+  .record-sheet{position:absolute;top:.2rem;left:1.3rem;width:5.2rem;height:6.6rem;transform:rotate(12deg);border-radius:.7rem;background:white;border:1px solid #b6d3cc;box-shadow:-.55rem .5rem 0 #83b9ab,-1.1rem 1rem 0 #bddacf;padding:.95rem .75rem}
+  .record-sheet i{display:block;width:1.4rem;height:1.4rem;margin-bottom:.6rem;background:#137568;clip-path:polygon(34% 0,66% 0,66% 34%,100% 34%,100% 66%,66% 66%,66% 100%,34% 100%,34% 66%,0 66%,0 34%,34% 34%)}
+  .record-sheet b{display:block;background:#b7d8cf;height:.25rem;margin-top:.37rem;border-radius:.2rem}.record-sheet b:last-child{width:60%}
+  .portal-illustration>span{position:absolute;right:1.2rem;bottom:0;display:grid;place-items:center;border-radius:50%;background:#145f57;color:white;width:2.3rem;height:2.3rem;border:3px solid #dfefe7}
+  .access-layout .access-card{align-self:stretch;display:flex;flex-direction:column;justify-content:center;border:0;border-radius:0;box-shadow:none;padding:clamp(1.5rem,4vw,3.4rem)}
+  .signin-symbol{width:2.8rem;height:2.8rem;display:grid;place-items:center;border-radius:.85rem;color:#fff;background:#18545c;font:700 1.55rem/1 system-ui}
+  .access-card h2{margin:.8rem 0 1rem}.access-card h2:after{display:none}
+  #login button[type=submit]{background:#164e57;border-color:#164e57;min-height:3rem}
+  .auto-checks{display:grid;gap:.55rem;margin:0}.auto-checks div{display:flex;gap:1rem;justify-content:space-between;align-items:center;padding:.75rem;background:#edf5f3;border-radius:.6rem}.auto-checks dd{margin:0;font-weight:700}
+  .fields{align-items:start;column-gap:1.2rem}.fields label{min-width:0}
+  .controls,.form-submit,.draft-sidebar{gap:.75rem}
+  .cancel-draft{display:inline-flex;align-items:center;justify-content:center;gap:.65rem;padding:.72rem 1.15rem}
+  .cancel-draft:before{content:"×";font-size:1.18rem;line-height:1}
+  .workflow ol{padding:.4rem;background:#f2f6f6;border-radius:1rem}
+  @media(max-width:780px){.access-intro{min-height:auto}.portal-illustration{position:absolute;top:1rem;inset-inline-end:1rem;transform:scale(.55);transform-origin:top center}.access-copy h1{max-width:12ch}.portal-monogram{margin-block-end:1.4rem}}
+  @media(max-width:450px){.portal-illustration{display:none}.access-layout{border-radius:1rem}.portal-monogram{margin-bottom:.35rem}.access-card .signin-symbol{display:none}}
+}

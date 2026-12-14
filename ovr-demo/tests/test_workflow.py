@@ -17,9 +17,17 @@ def test_closure():
 
 def test_harm():
     def injury(**kw):return app.validate(7,{"7":kw},{})
-    assert injury(injury=0,harm=2)["harm"]==2
+    assert "harm" not in injury(injury=0,harm=2)
     assert "harm" not in injury(injury=1,harm=2)
-    with pytest.raises(app.Invalid):injury(injury=0)
+    assert injury(injury=0)["injury"]==0
 
 def test_older_timeline_without_offset():
     assert app.deadlines({},{"create":"2020-01-01T12:00:00"})["receipt"]["state"]=="overdue"
+
+@pytest.mark.parametrize("delivered,expected",[("2026-12-11T10:00:00+03:00",0),("2026-12-11T10:00:01+03:00",1)])
+def test_section11_uses_delivery_log(delivered,expected):
+    timeline={"workflow":2,"create":"2026-12-10T10:00:00+03:00","risk_inbox_at":delivered}
+    row={"id":"OVR-0001","stage":"review","token":None}
+    sections={"1":{"reporting":0,"responding":1},"11":{"received_24h":1-expected,"sent_2d":0}}
+    unit=app.view(row,sections,"risk",timeline)["sections"]["11"]
+    assert unit["received_24h"]==expected and "sent_2d" not in unit

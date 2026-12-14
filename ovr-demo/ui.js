@@ -230,10 +230,10 @@ function aboutSite(){
 }
 function login() {
   document.querySelector("#page").innerHTML='<div class="access-layout">'+
-    '<section class="access-intro"><div class="access-art" aria-hidden="true"><i></i><i></i><i></i></div><div class="access-copy"><h1>'+
+    '<section class="access-intro"><div class="portal-illustration" aria-hidden="true"><div class="record-sheet"><i></i><b></b><b></b><b></b></div><span>✓</span></div><div class="access-copy"><bdi class="portal-monogram" lang="en">OVR</bdi><h1>'+
     t("تقرير الحوادث والوقائع","Occurrence Variance Reporting")+'</h1><p>'+
     t("أبلغ عن الحوادث والمخاطر بسرية، وتابع الإجراءات المتخذة لمنع التكرار.","Confidentially report incidents and hazards, and follow the actions taken to prevent recurrence.")+
-    '</p><div class="guest-actions">'+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</div></div></section><section class="access-card"><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
+    '</p><div class="guest-actions">'+button(t("بلاغ مجهول","Anonymous report"),"guest-report","outline")+button(t("تتبّع بلاغ مجهول","Track anonymous report"),"guest-track","outline")+'</div></div></section><section class="access-card"><div class="signin-symbol" aria-hidden="true">↳</div><h2>'+t("تسجيل الدخول","Sign in")+'</h2><form id="login">'+
     '<label>'+t("اسم المستخدم","Username")+'<input id="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]+(?:(?:[._+]|-)[A-Za-z0-9]+)*" maxlength="64" required></label>'+
     '<div class="access-password"><label>'+t("كلمة المرور","Password")+'<input id="password" dir="ltr" type="password" autocomplete="current-password" maxlength="128" required></label>'+
     button(t("إظهار","Show"),"show-password","access-toggle")+'</div>'+
@@ -987,8 +987,11 @@ function filters() {
 }
 function formHTML(numbers, values, label, numbered=true) {
   return '<form id="ovr-form">'+numbers.map(n=>'<fieldset class="panel" data-section="'+n+'"><legend>'+(numbered?'<b>'+n+'</b> ':"")+tr(schema.sections[n].label)+'</legend><div class="fields">'+
-    (n===5?'<p class="wide muted">'+t("عند اختيار إخفاء الهوية، تُحجب بيانات تواصلك عن الأقسام. تستطيع إدارة المخاطر إظهارها عند مراجعة البلاغ أو الحاجة إلى التواصل معك.","If you hide your identity, departments cannot see your contact details. Risk Management can reveal them when reviewing your report or contacting you.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.filter(f=>f.key!=="employee_number").map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
-    (n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
+    (n===5?'<p class="wide muted">'+t("عند اختيار إخفاء الهوية، تُحجب بيانات تواصلك عن الأقسام. تستطيع إدارة المخاطر إظهارها عند مراجعة البلاغ أو الحاجة إلى التواصل معك.","If you hide your identity, departments cannot see your contact details. Risk Management can reveal them when reviewing your report or contacting you.")+'</p>':"") + (n===10?filters():"") + schema.sections[n].fields.filter(f=>f.key!=="employee_number" && !(n===7 && f.key==="harm") && !(n===11 && !["register","reply"].includes(f.key))).map(f=>fieldHTML(n,f,values[n]?.[f.key])).join("")+
+    (n===11?'<dl class="auto-checks wide">'+["received_24h","received_10d","sent_2d"].map(key=>{
+      const f=field(11,key),value=values[11]?.[key];
+      return '<div><dt>'+esc(tr(f.label))+'</dt><dd>'+esc(value==null?t("بانتظار الإجراء","Pending action"):tr(f.choices[value]))+'</dd></div>';
+    }).join("")+'</dl>':"")+(n===3 && !numbered?'<p id="person-section-hint" class="wide muted" aria-live="polite" hidden>'+t("بيانات الشخص المعني تظهر في القسم التالي.","Involved person details are in the next section.")+'</p>':"")+
     (n===12?'<div class="wide" id="matrix" aria-live="polite"></div>':"")+'</div></fieldset>').join("")+'<div class="form-submit"><button type="submit">'+label+'</button></div></form>';
 }
 function bindDepartmentPickers(form){
@@ -1050,8 +1053,6 @@ function configureForm(submit) {
       show(wrap(2,"employee_department"),personType==="2");
       for (const key of ["name","dob","gender"]) show(wrap(2,key),personType!=="");
     }
-    show(wrap(7,"harm"),val(7,"injury")?.value==="0");
-    if(val(7,"harm"))val(7,"harm").required=val(7,"injury")?.value==="0";
     show(wrap(7,"injury_types"),val(7,"injury")?.value==="0");
     show(wrap(11,"closed"),false);
     show(wrap(7,"med_code"),val(7,"medication")?.checked);
@@ -1131,6 +1132,20 @@ function matrixHTML(i,l,showTable=false) {
       return '<td class="'+scoreInfo(score)[0]+(String(row)===i && String(col)===l?" selected":"")+'">'+score+'</td>';
     }).join("")+'</tr>').join("")+'</tbody></table>';
 }
+function confirmTransition(title,ref=""){
+  return new Promise(resolve=>{
+    const dialog=document.createElement("dialog");
+    dialog.className="confirm-action-dialog";
+    dialog.setAttribute("aria-labelledby","transition-title");
+    dialog.innerHTML='<h2 id="transition-title">'+esc(title)+'</h2>'+(ref?'<p dir="ltr">'+esc(ref)+'</p>':"")+
+      '<div class="controls">'+button(t("تأكيد الإجراء","Confirm action"),"confirm")+button(t("إلغاء","Cancel"),"dismiss-confirm","outline")+'</div>';
+    document.body.append(dialog);
+    dialog.querySelector("#confirm").onclick=()=>dialog.close("confirm");
+    dialog.querySelector("#dismiss-confirm").onclick=()=>dialog.close();
+    dialog.addEventListener("close",()=>{dialog.remove();resolve(dialog.returnValue==="confirm");},{once:true});
+    dialog.showModal();
+  });
+}
 function create() {
   const reporter=state.profile?.role==="reporter";
   if(reporter && !schema.departments.includes(state.profile.department)){
@@ -1142,6 +1157,7 @@ function create() {
   if (!reporter) document.querySelector('[data-field="5.anonymous"]').disabled=true;
   configureForm(async data=>{
     if (!reporter) data[5]={...data[5],anonymous:true};
+    if(!await confirmTransition(t("إرسال البلاغ لإدارة المخاطر","Submit report to Risk Management")))return;
     tracking=await api("create",data);
     state=await loadSummaries();current="receipt";render();
   });
@@ -1281,6 +1297,7 @@ function detail() {
   });
   on("print","click",()=>window.print());
   const save=async (action,data={})=>{
+    if(!["flag","unflag"].includes(action) && !await confirmTransition(tr(actions[action]),r.id))return;
     await api("action",{...tracking,action,...data});
     state=await loadSummaries(); await openReport(tracking.id,tracking.token);
     notice(t("تم حفظ الإجراء.","Action saved."));
@@ -1313,44 +1330,8 @@ function detail() {
       form.elements.notes.focus();return;
     }
     if (!actionFields[action]) {
-      const trigger=document.getElementById("action-"+i);
-      const dialog=document.createElement("dialog");
-      dialog.className="confirm-action-dialog";
-      dialog.setAttribute("aria-labelledby","dialog-action-title");
-      const title=tr(actions[action]);
-      dialog.innerHTML='<h2 id="dialog-action-title">'+esc(title)+'</h2><p dir="ltr"><bdi>'+esc(r.id)+'</bdi></p>'+
-        '<p class="dialog-message" role="status"></p><div class="controls">'+button(t("تأكيد الإجراء","Confirm action"),"confirm")+
-        button(t("إلغاء","Cancel"),"dismiss-confirm","outline")+'</div>';
-      document.body.append(dialog);
-      const confirm=dialog.querySelector("#confirm"),dismiss=dialog.querySelector("#dismiss-confirm");
-      let pending=false,done=false;
-      dialog.addEventListener("cancel",e=>{if(pending)e.preventDefault();});
-      dialog.addEventListener("close",()=>{
-        dialog.remove();activeAction=null;
-        (trigger.isConnected?trigger:document.getElementById("print"))?.focus({preventScroll:true});
-      },{once:true});
-      dismiss.onclick=()=>dialog.close();
-      confirm.onclick=async ()=>{
-        if(pending)return;
-        pending=true;confirm.disabled=true;dismiss.disabled=true;
-        const message=dialog.querySelector(".dialog-message");
-        message.textContent=t("جارٍ الحفظ…","Saving…");
-        try {
-          await api("action",{...tracking,action});
-          done=true;
-          confirm.hidden=true;
-          dismiss.textContent=t("تم","Done");
-          message.textContent=action==="route"?t("تمت إحالة البلاغ لرئيس القسم.","Report referred to the department head."):t("تم تنفيذ الإجراء.","Action completed.");
-          state=await loadSummaries();await openReport(r.id,tracking.token);
-        } catch(err){
-          message.textContent=done?t("تم حفظ الإجراء. حدّث الصفحة لعرض الحالة الجديدة.","Action saved. Refresh to see the new status."):tr(errors[err.message]||errors.network);
-        } finally {
-          pending=false;dismiss.disabled=false;confirm.disabled=done;
-          (done?dismiss:confirm).focus({preventScroll:true});
-        }
-      };
-      dialog.showModal();
-      return;
+      const trigger=document.getElementById('action-'+i);trigger.disabled=true;
+      try{await save(action);}catch(err){notice(tr(errors[err.message]||errors.network),true);}finally{trigger.disabled=false;}
     } else {
       const defaults={...r.sections};
       if (action==="review" && r.sections["7"]?.medication) defaults[10]={category:[6],med_code:r.sections["7"].med_code};
